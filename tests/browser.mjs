@@ -38,7 +38,8 @@ async function open(query = "?test=1&seed=7", viewport = { width: 1280, height: 
   const page = await context.newPage();
   const problems = [];
   page.on("pageerror", (e) => problems.push(String(e)));
-  page.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && problems.push(m.text()));
+  // Cloudflare adds its own analytics beacon to a deployed copy; its failures on a preview address are not ours.
+  page.on("console", (m) => m.type() === "error" && !/Failed to load resource|cloudflareinsights/.test(m.text()) && problems.push(m.text()));
   await page.goto(`${base}/${query}`);
   await page.waitForFunction(() => window.keysmash);
   const ks = (fn, arg) => page.evaluate(fn, arg);
