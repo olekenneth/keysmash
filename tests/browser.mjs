@@ -311,7 +311,7 @@ await check("with Plus (a stand-in server): runs are saved, weak keys and own te
   const seen = await withApi(page, { plus: true });
   await page.goto(`${base}/?test=1&preview=1&login=ok`);
   await page.waitForFunction(() => window.keysmash && keysmash.modes().includes("weak"));
-  assert.equal(new URL(page.url()).search, "", "the address is cleaned after the login");
+  await page.waitForFunction(() => location.search === "", null, { timeout: 5000 }); // the address is cleaned after the login
   assert.deepEqual(await ks(() => keysmash.modes()), ["keys", "words", "code", "sprint", "codesprint", "daily", "weak", "pack"]);
   assert.equal(await page.locator("#plus-btn").isVisible(), false, "nothing to sell to somebody who has it");
   assert.match(await page.locator("#streak").innerText(), /4 day streak/);
@@ -346,6 +346,7 @@ await check("with Plus (a stand-in server): runs are saved, weak keys and own te
   await page.keyboard.press("8");
   await page.waitForSelector("[data-pack-play]");
   await page.locator("[data-pack-play]").click();
+  await page.waitForFunction(() => keysmash.state().kind === "sprint");
   s = await ks(() => keysmash.state());
   assert.equal(s.kind, "sprint");
   assert.ok(s.upcoming.startsWith("an old silent pond"));
