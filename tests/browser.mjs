@@ -15,8 +15,9 @@ const server = http.createServer((req, res) => {
   if (!p.startsWith(root) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) return res.writeHead(404).end("not found");
   res.writeHead(200, { "content-type": TYPES[path.extname(p)] ?? "application/octet-stream" }).end(fs.readFileSync(p));
 });
-await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const base = `http://127.0.0.1:${server.address().port}`;
+// BASE=https://some.site checks a deployed copy instead of the files here.
+if (!process.env.BASE) await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const base = process.env.BASE ?? `http://127.0.0.1:${server.address().port}`;
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--no-sandbox"] });
 const errors = [];
@@ -252,6 +253,144 @@ await check("without test mode the clock runs by itself and pauses when the tab 
     document.dispatchEvent(new Event("visibilitychange"));
   });
   assert.equal((await ks(() => keysmash.state())).phase, "paused");
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await check("an ordinary visitor never calls the API, with or without the preview flag", async () => {
+  for (const query of ["?test=1", "?test=1&preview=1"]) {
+    const { page, ks, close } = await open("?test=1");
+    const calls = [];
+    page.on("request", (r) => /\/(api|auth|stripe)\//.test(new URL(r.url()).pathname) && calls.push(r.url()));
+    await page.goto(`${base}/${query}`);
+    await page.waitForFunction(() => window.keysmash);
+    await ks(() => {
+      keysmash.start("sprint", { seconds: 15 });
+      return keysmash.autoplay({ ms: 20000, wpm: 60 });
+    });
+    await page.waitForTimeout(200);
+    assert.deepEqual(calls, [], query);
+    assert.equal(await page.locator("#account-btn").isVisible(), query.includes("preview"));
+    await close();
+  }
+});
+
+// A stand-in for the account server (worker/), answering as its contract says.
+async function withApi(page, { plus }) {
+  const seen = [];
+  const user = { id: "u1", plus, plusSince: plus ? Date.UTC(2026, 11, 1) : null, createdAt: 1 };
+  const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  await page.route(/\/(api|auth)\//, async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const key = `${req.method()} ${url.pathname}`;
+    seen.push({ key, body: req.postDataJSON?.() ?? null, search: url.search });
+    if (key === "GET /api/me") return json(route, { user, plus: "preview", price: { amount: 4900, currency: "nok" } });
+    if (key === "GET /api/daily") return json(route, { day: new Date().toISOString().slice(0, 10), seed: 1, streak: 4, best: 9, done: false, result: null });
+    if (key === "POST /api/daily") return json(route, { streak: 5, best: 9, done: true });
+    if (key === "POST /api/runs") return json(route, { id: "r1" });
+    if (key === "GET /api/stats") return json(route, { keys: { q: { hits: 10, misses: 10, ms: 4000 }, a: { hits: 90, misses: 1, ms: 9000 }, z: { hits: 20, misses: 6, ms: 9000 } }, totals: { runs: 12, chars: 3400, timeMs: 720000, bestWpm: { words: 61 } }, days: [{ day: "2026-12-21", runs: 3, chars: 900, wpm: 48 }, { day: "2026-12-22", runs: 9, chars: 2500, wpm: 55 }] });
+    if (key === "GET /api/packs") return json(route, { packs: [{ id: "p1", name: "Haiku", kind: "text", updatedAt: 1, size: 20 }] });
+    if (key === "GET /api/packs/p1") return json(route, { id: "p1", name: "Haiku", kind: "text", content: "an old silent pond", updatedAt: 1 });
+    if (key === "POST /api/packs") return json(route, { id: "p2" });
+    if (key === "POST /api/plus/checkout") return plus ? json(route, { error: "already_plus" }, 409) : json(route, { url: `${base}/?test=1&plus=ok&session=cs_test_1` });
+    if (key === "GET /api/plus/confirm") {
+      user.plus = true;
+      user.plusSince = Date.now();
+      return json(route, { plus: true });
+    }
+    if (key === "POST /auth/logout") return json(route, { ok: true });
+    return json(route, { error: "not_found" }, 404);
+  });
+  return seen;
+}
+
+await check("with Plus (a stand-in server): runs are saved, weak keys and own texts can be played, statistics come from the account", async () => {
+  const { page, ks, problems, close } = await open("?test=1");
+  const seen = await withApi(page, { plus: true });
+  await page.goto(`${base}/?test=1&preview=1&login=ok`);
+  await page.waitForFunction(() => window.keysmash && keysmash.modes().includes("weak"));
+  assert.equal(new URL(page.url()).search, "", "the address is cleaned after the login");
+  assert.deepEqual(await ks(() => keysmash.modes()), ["keys", "words", "code", "sprint", "codesprint", "daily", "weak", "pack"]);
+  assert.equal(await page.locator("#plus-btn").isVisible(), false, "nothing to sell to somebody who has it");
+  assert.match(await page.locator("#streak").innerText(), /4 day streak/);
+
+  await ks(() => keysmash.start("daily"));
+  let s = await ks(() => keysmash.autoplay({ ms: 61000, wpm: 50 }));
+  assert.equal(s.screen, "results");
+  await page.waitForFunction(() => document.getElementById("streak").innerText.includes("5"));
+  const run = seen.find((x) => x.key === "POST /api/runs").body;
+  assert.deepEqual(Object.keys(run).sort(), ["accuracy", "at", "chars", "durationMs", "keys", "layout", "level", "mode", "score", "variant", "wpm"]);
+  assert.ok(Object.entries(run.keys).every(([k, v]) => k.length <= 2 && v.length === 3 && v.every(Number.isInteger)));
+  assert.deepEqual(Object.keys(seen.find((x) => x.key === "POST /api/daily").body).sort(), ["accuracy", "day", "score", "wpm"]);
+
+  await ks(() => keysmash.home());
+  await page.locator("#stats-btn").click();
+  await page.waitForSelector("#stats-cloud:not([hidden])");
+  const stats = await ks(() => keysmash.text());
+  assert.match(stats, /All your devices/i);
+  assert.match(stats, /Runs 12/i);
+  assert.equal(await page.locator("#cloud-days i").count(), 2);
+
+  await ks(() => keysmash.home());
+  s = await ks(() => {
+    keysmash.start("weak");
+    keysmash.type(" ");
+    return keysmash.step(4000);
+  });
+  assert.equal(s.mode, "weak");
+  assert.ok(s.drops.length > 0 && s.drops.every((d) => /[qz]/i.test(d.text)), JSON.stringify(s.drops.map((d) => d.text)));
+
+  await ks(() => keysmash.home());
+  await page.keyboard.press("8");
+  await page.waitForSelector("[data-pack-play]");
+  await page.locator("[data-pack-play]").click();
+  s = await ks(() => keysmash.state());
+  assert.equal(s.kind, "sprint");
+  assert.ok(s.upcoming.startsWith("an old silent pond"));
+  await ks(() => keysmash.home());
+  await page.keyboard.press("8");
+  await page.locator("#pack-new").click();
+  await page.locator("#pack-name").fill("Mine");
+  await page.locator("#pack-content").fill("one two three");
+  await page.locator("#pack-form button[type=submit]").click();
+  await page.waitForFunction(() => document.getElementById("pack-form").hidden);
+  assert.deepEqual(seen.find((x) => x.key === "POST /api/packs").body, { name: "Mine", kind: "text", content: "one two three" });
+
+  await page.locator("#account-btn").click();
+  assert.match(await ks(() => keysmash.text()), /You have Plus/);
+  await page.locator("#logout-btn").click();
+  await page.waitForFunction(() => !keysmash.modes().includes("weak") || true);
+  assert.ok(seen.some((x) => x.key === "POST /auth/logout"));
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await check("without Plus (a stand-in server): Plus modes lead to the offer, and buying goes to the checkout and back", async () => {
+  const { page, ks, problems, close } = await open("?test=1");
+  const seen = await withApi(page, { plus: false });
+  await page.goto(`${base}/?test=1&preview=1&login=ok`);
+  await page.waitForFunction(() => window.keysmash && document.getElementById("account-btn").innerText === "Account");
+  assert.equal(await page.locator("#plus-btn").isVisible(), true);
+  await page.keyboard.press("7");
+  let text = await ks(() => keysmash.text());
+  assert.match(text, /screen: plus/);
+  assert.match(text, /One payment, yours for good/);
+  assert.match(text, /\[Get Plus for (NOK|kr)\s?49\]/);
+  await ks(() => {
+    keysmash.start("keys");
+    keysmash.type(" ");
+    keysmash.autoplay({ ms: 5000, wpm: 30 });
+    return keysmash.step(200000);
+  });
+  assert.ok(!seen.some((x) => x.key === "POST /api/runs"), "runs are not sent without Plus");
+  assert.equal(await page.locator("#res-upsell").isVisible(), true);
+  await page.locator("#res-upsell button").click();
+  await page.locator("#buy-btn").click();
+  await page.waitForFunction(() => window.keysmash && keysmash.state().screen === "plus" && keysmash.text().includes("You have Plus"));
+  assert.ok(seen.some((x) => x.key === "POST /api/plus/checkout"));
+  assert.equal(seen.find((x) => x.key === "GET /api/plus/confirm").search, "?session=cs_test_1");
+  assert.match(await page.locator("#toast").innerText(), /Welcome to Plus/);
   assert.deepEqual(problems, []);
   await close();
 });

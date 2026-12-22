@@ -19,6 +19,7 @@ import { createRenderer, THEMES } from "./render.js";
 import { rainText, sprintText } from "./text.js";
 import { api, dailySeed, today } from "./api.js";
 import { t, setLang, getLang, translate } from "./i18n.js";
+import { PLUS } from "./config.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -68,7 +69,7 @@ if (!store.flag("langChosen") && (navigator.language ?? "").toLowerCase().match(
 
 const hasPlus = () => !!me.user?.plus;
 /** Is the account side shown? While Plus is in preview, only to those who opened the site with ?preview=1. */
-const accountsShown = () => me.available && (me.plus === "on" || (me.plus === "preview" && store.flag("preview")));
+const accountsShown = () => PLUS === "on" || (PLUS === "preview" && store.flag("preview"));
 
 // ---------------------------------------------------------------- screens
 
@@ -123,9 +124,14 @@ function visibleModes() {
 }
 
 function renderHome() {
+  // The best run of each mode, whatever the language or layout it was played in.
+  const best = {};
+  for (const r of Object.values(store.bests())) if (!r.variant.endsWith(":zen") && (!best[r.mode] || r.score > best[r.mode].score)) best[r.mode] = r;
   $("modes").innerHTML = visibleModes()
     .map((m, i) => {
-      const extra = m.id === "daily" && daily?.done ? `<em>✓ ${esc(t("daily.done"))}</em>` : m.plus && !hasPlus() ? `<em>Plus</em>` : "";
+      const b = best[m.id];
+      const record = b ? `<small>★ ${Math.round(b.wpm)} ${esc(t("hud.wpm"))}${b.level ? ` · ${esc(t("hud.level")).toLowerCase()} ${b.level}` : ""}</small>` : "";
+      const extra = record + (m.id === "daily" && daily?.done ? `<em>✓ ${esc(t("daily.done"))}</em>` : m.plus && !hasPlus() ? `<em>Plus</em>` : "");
       return `<button type="button" class="mode${m.plus ? " plus" : ""}" data-mode="${m.id}"><kbd>${i + 1}</kbd><strong>${esc(t(`mode.${m.id}`))}</strong><span>${esc(t(`mode.${m.id}.d`))}</span>${extra}</button>`;
     })
     .join("");
@@ -586,21 +592,33 @@ async function buy() {
   }
 }
 
+/**
+ * Asks the server who is logged in, but only when there is a reason to think somebody is: this browser logged in
+ * before, or it is just back from the login or from the payment. Everybody else plays without a single API call.
+ */
 async function loadAccount() {
-  me = await api.me();
-  renderAccountBar();
-  try {
-    daily = me.available ? await api.daily() : { day: today(), seed: dailySeed(today()) };
-  } catch {
-    daily = { day: today(), seed: dailySeed(today()) };
+  daily = { day: today(), seed: dailySeed(today()) };
+  const back = params.has("login") || params.has("plus") || params.has("buy");
+  if (accountsShown() && (store.flag("account") || back)) {
+    me = await api.me();
+    store.setFlag("account", !!me.user);
+    if (hasPlus()) {
+      try {
+        daily = { ...daily, ...(await api.daily()) };
+      } catch {
+        // The day's text does not depend on the server; only the streak does.
+      }
+    }
   }
+  renderAccountBar();
   if (game.screen === "home") renderHome();
 }
 
 /** What the address says after coming back from the login or from Stripe. */
 async function afterReturn() {
   const clean = () => history.replaceState(null, "", location.pathname);
-  if (params.get("login") === "failed") {
+  if (params.get("login") === "ok") clean();
+  else if (params.get("login") === "failed") {
     toast(t("login.failed"));
     clean();
   } else if (params.get("plus") === "cancel") {
@@ -741,7 +759,7 @@ on("stats-btn", () => {
   showStats();
 });
 on("plus-btn", showPlus);
-on("account-btn", () => (me.user ? showPlus() : api.login("/")));
+on("account-btn", () => (me.user ? showPlus() : api.login("/?login=ok")));
 on("buy-btn", buy);
 on("sound-btn", () => {
   store.set("muted", !store.settings.muted);
@@ -769,6 +787,8 @@ on("clear-btn", () => {
 });
 on("logout-btn", async () => {
   await api.logout().catch(() => {});
+  me = { available: false, user: null, plus: "off" };
+  store.setFlag("account", false);
   cloudKeys = null;
   await loadAccount();
   show("home");
@@ -777,6 +797,8 @@ on("delete-btn", async () => {
   if (!confirm(t("acct.confirm"))) return;
   try {
     await api.deleteAccount();
+    me = { available: false, user: null, plus: "off" };
+    store.setFlag("account", false);
     cloudKeys = null;
     await loadAccount();
     show("home");
