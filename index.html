@@ -1,47 +1,164 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
   <head>
-    <title>Keysmash!</title>
-    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta charset="utf-8" />
+    <title>Keysmash: a typing game</title>
+    <meta name="description" content="A free typing game. Type the keys, words and code that fall before they land. It gets faster until you cannot keep up." />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#000000" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
-    />
-    <style>
-      body,
-      html {
-        margin: 0;
-        padding: 0;
-        overflow: hidden;
-        background: #000000;
-      }
-      canvas {
-        display: block;
-        width: 100%;
-        height: 100vh;
-        position: absolute;
-        top: 0;
-      }
-
-      input,
-      :focus {
-        font-size: 16px;
-        -webkit-user-select: none;
-        user-select: none;
-        caret-color: transparent;
-        background: transparent;
-        border: none;
-        outline: none;
-      }
-    </style>
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta property="og:title" content="Keysmash" />
+    <meta property="og:description" content="Type what falls before it lands. Keys, words and code." />
+    <meta property="og:url" content="https://keysmash.no/" />
+    <link rel="canonical" href="https://keysmash.no/" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23000'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='20' font-weight='bold' text-anchor='middle' fill='%2335e06f'%3EK%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="css/style.css" />
   </head>
-  <body>
-    <input id="input" type="text" autofocus />
-    <canvas id="myCanvas">Your browser does not support canvas</canvas>
+  <body data-screen="home">
+    <header id="bar">
+      <button id="logo" type="button" data-i18n-label="btn.home">KEY<b>SMASH</b></button>
+      <span id="streak" hidden></span>
+      <span class="grow"></span>
+      <button id="plus-btn" type="button" class="pill" hidden>Plus</button>
+      <button id="account-btn" type="button" class="quiet" hidden></button>
+      <button id="stats-btn" type="button" class="quiet" data-i18n="btn.stats"></button>
+      <button id="sound-btn" type="button" class="quiet" aria-pressed="false"></button>
+      <button id="lang-btn" type="button" class="quiet" aria-label="Language"></button>
+    </header>
 
-    <script type="module" src="game.js"></script>
-      // JavaScript code for drawing on the canvas goes here
-    </script>
+    <main>
+      <section id="home" class="screen">
+        <p class="tagline" data-i18n="tagline"></p>
+        <div id="modes" class="modes"></div>
+        <form id="options" class="options" autocomplete="off">
+          <label><span data-i18n="opt.layout"></span><select id="opt-layout"></select></label>
+          <label><span data-i18n="opt.words"></span><select id="opt-words"></select></label>
+          <label><span data-i18n="opt.code"></span><select id="opt-code"></select></label>
+          <label><span data-i18n="opt.level"></span><select id="opt-level"></select></label>
+          <label><span data-i18n="opt.seconds"></span><select id="opt-seconds"></select></label>
+          <label><span data-i18n="opt.theme"></span><select id="opt-theme"></select></label>
+          <label><span data-i18n="opt.volume"></span><input id="opt-volume" type="range" min="0" max="1" step="0.05" /></label>
+          <label class="check"><input id="opt-zen" type="checkbox" /><span data-i18n="opt.zen"></span></label>
+        </form>
+        <details class="how" open>
+          <summary data-i18n="how.title"></summary>
+          <ul>
+            <li data-i18n="how.1"></li>
+            <li data-i18n="how.2"></li>
+            <li data-i18n="how.3"></li>
+            <li data-i18n="how.4"></li>
+          </ul>
+          <p class="muted" data-i18n="keys.hint"></p>
+        </details>
+        <footer>
+          <a href="https://github.com/olekenneth/keysmash" rel="noopener" data-i18n="foot.source"></a>
+        </footer>
+      </section>
+
+      <section id="play" class="screen" hidden>
+        <div id="hud" class="hud" aria-live="off"></div>
+        <div id="progress"><i></i></div>
+        <div id="stage">
+          <canvas id="rain">Your browser does not support canvas</canvas>
+          <div id="sprint" hidden><div id="sprint-text"></div></div>
+          <div id="overlay" hidden>
+            <h2 id="overlay-title"></h2>
+            <p id="overlay-text"></p>
+            <div class="row">
+              <button id="resume-btn" type="button" class="primary" data-i18n="btn.resume"></button>
+              <button id="restart-btn" type="button" data-i18n="btn.restart"></button>
+              <button id="quit-btn" type="button" data-i18n="btn.home"></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="results" class="screen" hidden>
+        <h2 id="res-title"></h2>
+        <p id="res-best" class="best" hidden></p>
+        <div id="res-tiles" class="tiles"></div>
+        <p id="res-prev" class="muted"></p>
+        <h3 data-i18n="res.weak"></h3>
+        <p id="res-weak"></p>
+        <div id="res-keyboard" class="keyboard"></div>
+        <p class="muted" data-i18n="res.keyboard"></p>
+        <p id="res-upsell" class="upsell" hidden></p>
+        <div class="row">
+          <button id="again-btn" type="button" class="primary" data-i18n="btn.again"></button>
+          <button id="copy-btn" type="button" data-i18n="btn.copy"></button>
+          <button id="res-home-btn" type="button" data-i18n="btn.home"></button>
+        </div>
+        <p class="muted" data-i18n="res.again"></p>
+      </section>
+
+      <section id="stats" class="screen" hidden>
+        <h2 data-i18n="stats.title"></h2>
+        <div id="stats-cloud" hidden>
+          <h3 data-i18n="stats.cloud"></h3>
+          <div id="cloud-tiles" class="tiles"></div>
+          <div id="cloud-days" class="days"></div>
+        </div>
+        <h3 data-i18n="stats.bests"></h3>
+        <div id="stats-bests"></div>
+        <h3 id="stats-keys-title"></h3>
+        <div id="stats-keyboard" class="keyboard"></div>
+        <p id="stats-weak" class="muted"></p>
+        <h3 data-i18n="stats.recent"></h3>
+        <div id="stats-recent"></div>
+        <p class="muted" data-i18n="stats.local"></p>
+        <div class="row">
+          <button id="stats-home-btn" type="button" class="primary" data-i18n="btn.home"></button>
+          <button id="clear-btn" type="button" data-i18n="btn.clear"></button>
+        </div>
+      </section>
+
+      <section id="plus" class="screen" hidden>
+        <h2 data-i18n="plus.title"></h2>
+        <p data-i18n="plus.lead"></p>
+        <ul class="features">
+          <li data-i18n="plus.f1"></li>
+          <li data-i18n="plus.f2"></li>
+          <li data-i18n="plus.f3"></li>
+          <li data-i18n="plus.f4"></li>
+        </ul>
+        <p id="plus-state"></p>
+        <div class="row">
+          <button id="buy-btn" type="button" class="primary"></button>
+          <button id="plus-home-btn" type="button" data-i18n="btn.home"></button>
+        </div>
+        <p id="plus-help" class="muted"></p>
+        <div id="account" hidden>
+          <h3 data-i18n="acct.title"></h3>
+          <p id="acct-state"></p>
+          <div class="row">
+            <button id="logout-btn" type="button" data-i18n="btn.logout"></button>
+            <button id="delete-btn" type="button" class="danger" data-i18n="btn.delete"></button>
+          </div>
+        </div>
+      </section>
+
+      <section id="packs" class="screen" hidden>
+        <h2 data-i18n="packs.title"></h2>
+        <div id="packs-list"></div>
+        <form id="pack-form" hidden>
+          <label><span data-i18n="packs.name"></span><input id="pack-name" maxlength="60" required /></label>
+          <label><span data-i18n="packs.kind"></span><select id="pack-kind"></select></label>
+          <label><span data-i18n="packs.content"></span><textarea id="pack-content" rows="10" maxlength="20000" required spellcheck="false"></textarea></label>
+          <div class="row">
+            <button type="submit" class="primary" data-i18n="btn.save"></button>
+            <button id="pack-cancel" type="button" data-i18n="btn.cancel"></button>
+          </div>
+        </form>
+        <div class="row">
+          <button id="pack-new" type="button" class="primary" data-i18n="btn.new"></button>
+          <button id="packs-home-btn" type="button" data-i18n="btn.home"></button>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" role="status" hidden></div>
+    <!-- Touch devices only show their keyboard for a focused input. -->
+    <input id="kb" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-hidden="true" tabindex="-1" />
+    <script type="module" src="js/app.js"></script>
   </body>
 </html>

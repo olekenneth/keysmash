@@ -1,0 +1,147 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { rng } from "../js/engine.js";
+import { keysSource, wordsSource, codeSource, weakSource, packSource, sprintWords, sprintCode, sprintPack } from "../js/content.js";
+import { LAYOUTS, stages, stageAt } from "../js/layouts.js";
+import { WORDS } from "../js/data/words.js";
+import { CODE } from "../js/data/code.js";
+import { mergeKeys, keyTable, weakKeys, heat, isBest } from "../js/stats.js";
+import { createStore } from "../js/store.js";
+import { rainText, sprintText } from "../js/text.js";
+import { createRain, step, type } from "../js/engine.js";
+import { createSprint, sprintType } from "../js/sprint.js";
+import { STRINGS } from "../js/i18n.js";
+import { dailySeed, today } from "../js/api.js";
+
+const draw = (next, level, n = 300, seed = 1) => {
+  const r = rng(seed);
+  return Array.from({ length: n }, () => next(level, r));
+};
+
+test("every layout has three rows of the same keys, and starts on the home row", () => {
+  for (const [id, l] of Object.entries(LAYOUTS)) {
+    assert.equal(l.rows.length, 3, id);
+    const st = stages(id);
+    assert.equal(st.length, 8);
+    assert.ok(st[0].all.every((c) => l.rows[1].includes(c)), `${id}: first stage is on the home row`);
+    assert.ok(st[0].all.length >= 6, id);
+    for (let i = 1; i < st.length; i++) assert.ok(st[i].all.length >= st[i - 1].all.length);
+    assert.ok(st[4].all.length >= 26, `${id}: all letters by stage 5`);
+  }
+  assert.ok("abcdefghijklmnopqrstuvwxyz".split("").every((c) => stages("qwerty")[4].all.includes(c)));
+  assert.equal(stageAt("qwerty", 1).id, "resting");
+  assert.equal(stageAt("qwerty", 99).id, "symbols");
+});
+
+test("keys start with the home row in capitals and end exact, symbols included", () => {
+  const early = draw(keysSource("qwerty"), 1);
+  assert.ok(early.every((d) => "ASDFJKL".includes(d.text) && d.cs === false));
+  const late = draw(keysSource("qwerty"), 40, 2000);
+  assert.ok(late.every((d) => d.cs === true && d.text.length === 1));
+  assert.ok(late.some((d) => d.text === "{") && late.some((d) => /[a-z]/.test(d.text)) && late.some((d) => /[A-Z]/.test(d.text)));
+});
+
+test("words get longer with the level", () => {
+  const avg = (level) => draw(wordsSource(WORDS.en), level).reduce((n, d) => n + d.text.length, 0) / 300;
+  assert.ok(draw(wordsSource(WORDS.en), 1).every((d) => d.text.length <= 3));
+  assert.ok(avg(20) > avg(1) + 2);
+  assert.ok(draw(wordsSource(WORDS.nb), 30).some((d) => /[æøå]/.test(d.text)));
+});
+
+test("the word and code lists are usable", () => {
+  for (const [lang, list] of Object.entries(WORDS)) {
+    assert.ok(list.length > 300, lang);
+    assert.ok(list.every((w) => /^\p{Ll}+$/u.test(w)), `${lang}: lowercase letters only`);
+  }
+  for (const [id, lang] of Object.entries(CODE)) {
+    assert.ok(lang.tokens.length > 50, id);
+    assert.ok(lang.tokens.every((tok) => tok.length > 0 && tok.length <= 20 && !tok.includes("\u2423")), id);
+    assert.ok(lang.snippets.length >= 5, id);
+    // What a formatter would leave: no trailing whitespace, no padding inside round brackets.
+    for (const sn of lang.snippets) {
+      assert.ok(!/[ \t]+$/m.test(sn), `${id}: trailing whitespace`);
+      assert.ok(!/\( | \)/.test(sn), `${id}: padded brackets in ${JSON.stringify(sn)}`);
+    }
+  }
+  assert.ok(draw(codeSource(CODE.rust.tokens), 1).every((d) => d.cs === true));
+});
+
+test("weak-key practice is made of the weak keys", () => {
+  const items = draw(weakSource(WORDS.en, ["q", "z", ";"]), 6, 400);
+  assert.ok(items.every((d) => /[qz;]/i.test(d.text)));
+  assert.ok(items.some((d) => d.text.length > 1));
+  assert.ok(items.some((d) => d.text === ";" && d.cs === true));
+});
+
+test("own texts become rain or sprint text", () => {
+  assert.ok(draw(packSource("alfa  beta\ngamma", "words"), 1).every((d) => ["alfa", "beta", "gamma"].includes(d.text)));
+  assert.equal(sprintPack("one\n  two   three ", "text", rng(1)), "one two three");
+  assert.equal(sprintPack("a {  \r\n  b\n}\n", "code", rng(1)), "a {\n  b\n}");
+  assert.equal(sprintWords(WORDS.en, rng(3), 50).split(" ").length, 50);
+  assert.equal(sprintWords(WORDS.en, rng(3)), sprintWords(WORDS.en, rng(3)));
+  const all = sprintCode(CODE.go.snippets, rng(2));
+  for (const sn of CODE.go.snippets) assert.ok(all.includes(sn));
+});
+
+test("key statistics find the keys worth practising", () => {
+  const total = mergeKeys({}, { a: [50, 0, 5000], b: [50, 0, 10000], c: [50, 0, 10000], q: [10, 10, 1000], z: [20, 0, 8000], x: [1, 1, 100] });
+  mergeKeys(total, { a: [50, 0, 5000] });
+  assert.deepEqual(total.a, { hits: 100, misses: 0, ms: 10000 });
+  const table = keyTable(total);
+  assert.equal(table[0].key, "q");
+  assert.equal(table.find((r) => r.key === "x"), undefined);
+  assert.deepEqual(weakKeys(total), ["q", "z"]);
+  const h = heat(total);
+  assert.equal(h.a, 0);
+  assert.ok(h.q >= h.z && h.z > h.a && h.q <= 1);
+  assert.ok(isBest({ score: 2 }, { score: 1 }) && isBest({ score: 1 }, null) && !isBest({ score: 1 }, { score: 1 }));
+});
+
+test("the store keeps settings, runs, key totals and bests", () => {
+  const data = new Map();
+  const storage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) };
+  const store = createStore(storage);
+  assert.equal(store.settings.layout, "qwerty");
+  store.set("layout", "dvorak");
+  const run = { mode: "keys", variant: "dvorak", layout: "dvorak", score: 10, wpm: 20, accuracy: 1, level: 2, chars: 5, at: 1, keys: { a: [5, 1, 900] } };
+  assert.deepEqual(store.addRun(run), { record: true, previous: null });
+  assert.equal(store.addRun({ ...run, score: 5 }).record, false);
+  assert.equal(store.addRun({ ...run, score: 50 }).previous.score, 10);
+  const again = createStore(storage);
+  assert.equal(again.settings.layout, "dvorak");
+  assert.equal(again.runs().length, 3);
+  assert.equal(again.runs()[0].keys, undefined);
+  assert.deepEqual(again.keys("dvorak").a, { hits: 15, misses: 3, ms: 2700 });
+  assert.equal(again.best(run).score, 50);
+  again.clear();
+  assert.equal(again.runs().length, 0);
+  assert.equal(again.best(run), null);
+  // Settings saved for a layout that no longer exists fall back.
+  data.set("keysmash.settings", JSON.stringify({ layout: "gone" }));
+  assert.equal(createStore(storage).settings.layout, "qwerty");
+});
+
+test("the text picture shows what to type", () => {
+  const s = createRain({ kind: "words", next: () => ({ text: "cat", cs: false }), random: rng(1), cols: 20 });
+  for (let i = 0; i < 100; i++) step(s, 10);
+  type(s, "c");
+  const out = rainText(s);
+  assert.match(out, /score \d+ {2}level 1 {2}lives 3/);
+  assert.match(out, /\|.*·at.*\|/);
+  assert.match(out, /"at" at \d+% \(typed 1 of 3\) \[lowest, target\]/);
+  const sp = createSprint({ text: "ab\ncd", durationMs: 60000 });
+  sprintType(sp, "a");
+  sprintType(sp, "x");
+  assert.match(sprintText(sp), /a\{x\}\[⏎\]cd/);
+  assert.match(sprintText(sp), /next: "Enter"/);
+});
+
+test("both languages have every string", () => {
+  assert.deepEqual(Object.keys(STRINGS.nb).sort(), Object.keys(STRINGS.en).sort());
+});
+
+test("the day's seed is the same for everyone", () => {
+  assert.equal(dailySeed("2026-12-22"), dailySeed("2026-12-22"));
+  assert.notEqual(dailySeed("2026-12-22"), dailySeed("2026-12-23"));
+  assert.equal(today(Date.UTC(2026, 11, 22, 23, 59)), "2026-12-22");
+});

@@ -1,0 +1,262 @@
+// A walk through the real page in a headless browser, driven through `window.keysmash` and
+// read as text (no screenshots). Run with `npm run test:browser`; it serves the repository
+// itself on a free port. Needs Chrome (CHROME=/path/to/chrome, default /usr/bin/google-chrome).
+import assert from "node:assert/strict";
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const server = http.createServer((req, res) => {
+  const p = path.join(root, decodeURIComponent(new URL(req.url, "http://x").pathname).replace(/\/$/, "/index.html"));
+  if (!p.startsWith(root) || !fs.existsSync(p) || fs.statSync(p).isDirectory()) return res.writeHead(404).end("not found");
+  res.writeHead(200, { "content-type": TYPES[path.extname(p)] ?? "application/octet-stream" }).end(fs.readFileSync(p));
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--no-sandbox"] });
+const errors = [];
+let passed = 0;
+const check = async (name, fn) => {
+  try {
+    await fn();
+    passed++;
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    errors.push(name);
+    console.log(`FAIL ${name}\n     ${String(e.message).split("\n").join("\n     ")}`);
+  }
+};
+
+async function open(query = "?test=1&seed=7", viewport = { width: 1280, height: 800 }, options = {}) {
+  const context = await browser.newContext({ viewport, locale: "en-US", ...options });
+  const page = await context.newPage();
+  const problems = [];
+  page.on("pageerror", (e) => problems.push(String(e)));
+  page.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && problems.push(m.text()));
+  await page.goto(`${base}/${query}`);
+  await page.waitForFunction(() => window.keysmash);
+  const ks = (fn, arg) => page.evaluate(fn, arg);
+  return { page, ks, problems, close: () => context.close() };
+}
+
+await check("the menu shows the free modes and nothing about accounts without the API", async () => {
+  const { page, ks, problems, close } = await open();
+  assert.deepEqual(await ks(() => keysmash.modes()), ["keys", "words", "code", "sprint", "codesprint", "daily"]);
+  const text = await ks(() => keysmash.text());
+  assert.match(text, /screen: home/);
+  assert.match(text, /Type what falls before it lands/);
+  assert.equal(await page.locator("#plus-btn").isVisible(), false);
+  assert.equal(await page.locator("#account-btn").isVisible(), false);
+  assert.match(await ks(() => keysmash.help()), /keysmash\.start/);
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await check("keys: starts on Space, the clock only moves with step(), a key clears a drop", async () => {
+  const { ks, problems, close } = await open();
+  let s = await ks(() => keysmash.start("keys"));
+  assert.equal(s.phase, "ready");
+  s = await ks(() => keysmash.step(2000));
+  assert.equal(s.time, 0, "nothing moves before the start");
+  s = await ks(() => keysmash.type(" "));
+  assert.equal(s.phase, "running");
+  s = await ks(() => keysmash.step(1000));
+  assert.equal(s.time, 1000);
+  assert.ok(s.drops.length >= 1);
+  const first = s.drops[0];
+  assert.equal(first.id, s.lowest);
+  s = await ks((ch) => keysmash.type(ch.toLowerCase()), first.left);
+  assert.equal(s.hits, 1);
+  assert.ok(s.score > 0);
+  assert.ok(!s.drops.some((d) => d.id === first.id));
+  s = await ks(() => keysmash.type("§"));
+  assert.equal(s.misses, 1);
+  assert.equal(s.streak, 0);
+  assert.match(await ks(() => keysmash.text()), /\[running\] keys qwerty\nscore \d+ {2}level 1 {2}lives ♥?3?/u);
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await check("the same seed gives the same game", async () => {
+  const a = await open("?test=1&seed=42");
+  const b = await open("?test=1&seed=42");
+  const run = () => {
+    keysmash.start("words");
+    keysmash.type(" ");
+    return keysmash.autoplay({ ms: 20000, wpm: 50 });
+  };
+  assert.deepEqual(await a.ks(run), await b.ks(run));
+  await a.close();
+  await b.close();
+});
+
+await check("words: a whole run to game over, results, personal best, and again with Enter", async () => {
+  const { page, ks, problems, close } = await open();
+  await ks(() => keysmash.start("words"));
+  let s = await ks(() => keysmash.autoplay({ ms: 40000, wpm: 60, errorRate: 0.05 }));
+  assert.equal(s.phase, "running");
+  assert.ok(s.level >= 3, `level ${s.level}`);
+  assert.ok(s.wpm > 20 && s.accuracy > 0.85);
+  await ks(() => keysmash.pause());
+  assert.equal(await page.locator("#overlay-title").innerText(), "Paused");
+  await page.keyboard.press("Enter");
+  assert.equal((await ks(() => keysmash.state())).phase, "running");
+  s = await ks(() => keysmash.step(120000));
+  assert.equal(s.screen, "results");
+  assert.equal(s.record, true);
+  assert.equal(s.result.mode, "words");
+  assert.ok(s.result.chars > 50 && s.result.score > 0);
+  const text = await ks(() => keysmash.text());
+  assert.match(text, /Game over/);
+  assert.match(text, /New personal best/);
+  assert.match(text, /WPM \d+/);
+  assert.ok((await page.locator("#res-keyboard i[data-heat]").count()) > 10, "the keyboard is coloured");
+  await page.keyboard.press("Enter");
+  s = await ks(() => keysmash.state());
+  assert.equal(s.screen, "play");
+  assert.equal(s.mode, "words");
+  await page.keyboard.press("Escape");
+  assert.equal((await ks(() => keysmash.state())).screen, "home");
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await check("real key presses reach the game, with capitals and symbols", async () => {
+  const { page, ks, problems, close } = await open();
+  await page.keyboard.press("3"); // the third mode: code
+  let s = await ks(() => keysmash.state());
+  assert.equal(s.mode, "code");
+  await page.keyboard.press("Space");
+  s = await ks(() => keysmash.step(1500));
+  for (const ch of s.drops[0].left) await page.keyboard.type(ch);
+  s = await ks(() => keysmash.state());
+  assert.equal(s.misses, 0);
+  assert.ok(s.hits >= 1);
+  await page.keyboard.press("Escape");
+  assert.equal((await ks(() => keysmash.state())).phase, "paused");
+  await page.keyboard.press("Escape");
+  assert.equal((await ks(() => keysmash.state())).screen, "home");
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await check("sprint: wrong keys show, Backspace fixes, time runs out", async () => {
+  const { page, ks, problems, close } = await open();
+  let s = await ks(() => keysmash.start("sprint", { seconds: 15 }));
+  assert.equal(s.kind, "sprint");
+  const two = s.upcoming.slice(0, 2);
+  s = await ks((t) => keysmash.type(t[0] + "§"), two);
+  assert.equal(s.misses, 1);
+  assert.equal(await page.locator("#sprint-text .bad").innerText(), "§");
+  s = await ks((t) => keysmash.type("\b" + t[1]), two);
+  assert.equal(s.pos, 2);
+  assert.equal(await page.locator("#sprint-text .bad").count(), 0);
+  s = await ks(() => keysmash.autoplay({ ms: 20000, wpm: 80 }));
+  assert.equal(s.screen, "results");
+  assert.ok(Math.abs(s.result.wpm - 80) < 8, `wpm ${s.result.wpm}`);
+  assert.match(await ks(() => keysmash.text()), /Time!/);
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await check("code sprint: Enter ends the line and the indentation is filled in", async () => {
+  const { ks, problems, close } = await open();
+  await ks(() => keysmash.start("codesprint", { code: "python", seconds: 30 }));
+  let s = await ks(() => keysmash.state());
+  const line = s.upcoming.split("\n")[0];
+  s = await ks((l) => keysmash.type(l + "\n"), line);
+  assert.equal(s.misses, 0);
+  assert.notEqual(s.next, " ", "the cursor is past the indentation");
+  s = await ks(() => keysmash.autoplay({ ms: 40000, wpm: 60 }));
+  assert.equal(s.screen, "results");
+  assert.equal(s.result.accuracy, 1);
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await check("daily is the same text in two browsers; practice has no lives", async () => {
+  const a = await open("?test=1");
+  const b = await open("?test=1");
+  const get = () => keysmash.start("daily").upcoming;
+  assert.equal(await a.ks(get), await b.ks(get));
+  let s = await a.ks(() => {
+    keysmash.start("keys", { zen: true, level: 5 });
+    keysmash.type(" ");
+    return keysmash.step(120000);
+  });
+  assert.equal(s.phase, "running");
+  assert.equal(s.lives, null);
+  assert.equal(s.level, 5);
+  await a.close();
+  await b.close();
+});
+
+await check("settings stay, Norwegian works, ?theme=matrix still chooses the theme", async () => {
+  const { page, ks, problems, close } = await open("?test=1&theme=matrix");
+  assert.equal(await page.locator("#opt-theme").inputValue(), "matrix");
+  await page.locator("#lang-btn").click();
+  assert.match(await ks(() => keysmash.text()), /Skriv det som faller/);
+  await page.locator("#opt-layout").selectOption("colemak-dh");
+  await page.locator("#sound-btn").click();
+  await page.reload();
+  await page.waitForFunction(() => window.keysmash);
+  assert.equal(await page.locator("#opt-layout").inputValue(), "colemak-dh");
+  assert.equal(await page.locator("#sound-btn").getAttribute("aria-pressed"), "true");
+  const s = await ks(() => {
+    keysmash.start("keys");
+    keysmash.type(" ");
+    return keysmash.step(3000);
+  });
+  assert.equal(s.variant, "colemak-dh");
+  assert.ok(s.drops.every((d) => "ARSTNEIO".includes(d.text)), JSON.stringify(s.drops.map((d) => d.text)));
+  await ks(() => keysmash.home());
+  await page.locator("#stats-btn").click();
+  assert.match(await ks(() => keysmash.text()), /Statistikk/);
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await check("a phone: the board fits, and the touch keyboard's input reaches the game", async () => {
+  const { page, ks, problems, close } = await open("?test=1&seed=5", { width: 390, height: 700 }, { hasTouch: true, isMobile: true });
+  await ks(() => keysmash.start("keys"));
+  await page.locator("#stage").tap();
+  let s = await ks(() => keysmash.step(1500));
+  assert.equal(s.phase, "running");
+  assert.ok(s.drops.every((d) => d.x >= 0 && d.x < 20));
+  const size = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, vw: innerWidth, canvas: document.getElementById("rain").getBoundingClientRect().width }));
+  assert.ok(size.w <= size.vw, "no sideways scrolling");
+  assert.ok(size.canvas <= size.vw);
+  await page.evaluate((ch) => {
+    const kb = document.getElementById("kb");
+    kb.value = ch;
+    kb.dispatchEvent(new InputEvent("input", { data: ch, inputType: "insertText" }));
+  }, s.drops[0].left.toLowerCase());
+  s = await ks(() => keysmash.state());
+  assert.equal(s.hits, 1);
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await check("without test mode the clock runs by itself and pauses when the tab is hidden", async () => {
+  const { page, ks, problems, close } = await open("?seed=3");
+  await ks(() => keysmash.start("keys"));
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => keysmash.state().time > 300);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  assert.equal((await ks(() => keysmash.state())).phase, "paused");
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await browser.close();
+server.close();
+console.log(`\n${passed} passed, ${errors.length} failed`);
+process.exit(errors.length ? 1 : 0);

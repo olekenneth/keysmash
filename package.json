@@ -1,0 +1,16 @@
+{
+  "name": "keysmash",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "description": "Keysmash: a typing game. The site is plain files (no build step); this file is only for the tests and tools.",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "serve": "python3 -m http.server 8080",
+    "test:browser": "node tests/browser.mjs",
+    "play": "node tools/play.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

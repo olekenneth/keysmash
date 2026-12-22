@@ -1,0 +1,995 @@
+// Keysmash: https://github.com/olekenneth/keysmash (GPLv3, see LICENSE).
+//
+// This file is the page: menus, the game loop, results, statistics and the account. The rules are
+// in engine.js (rain) and sprint.js (typing test); both are pure and tested in tests/.
+//
+// For programs and language models there is `window.keysmash` (see the end of this file and
+// AGENTS.md): start a mode, type, move the clock and read the screen as text, without pixels.
+
+import { createRain, step, type as rainType, release, lowest, rng, wpm, accuracy, multiplier, levelNeed, summary, START_LIVES } from "./engine.js";
+import { createSprint, sprintType, sprintStep, sprintWpm, sprintAccuracy, sprintSummary } from "./sprint.js";
+import { keysSource, wordsSource, codeSource, weakSource, packSource, sprintWords, sprintCode, sprintPack } from "./content.js";
+import { LAYOUTS, DIGITS } from "./layouts.js";
+import { WORDS } from "./data/words.js";
+import { CODE, DEFAULT_CODE } from "./data/code.js";
+import { weakKeys, heat, mergeKeys } from "./stats.js";
+import { createStore } from "./store.js";
+import { createAudio } from "./audio.js";
+import { createRenderer, THEMES } from "./render.js";
+import { rainText, sprintText } from "./text.js";
+import { api, dailySeed, today } from "./api.js";
+import { t, setLang, getLang, translate } from "./i18n.js";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const params = new URLSearchParams(location.search);
+
+// ?test=1: the clock stands still until keysmash.step(ms) moves it, and there is no sound.
+const TEST = params.has("test");
+
+const store = createStore();
+const audio = createAudio();
+const renderer = createRenderer($("rain"));
+
+const MODES = [
+  { id: "keys", type: "rain" },
+  { id: "words", type: "rain" },
+  { id: "code", type: "rain" },
+  { id: "sprint", type: "sprint" },
+  { id: "codesprint", type: "sprint" },
+  { id: "daily", type: "sprint" },
+  { id: "weak", type: "rain", plus: true },
+  { id: "pack", type: "either", plus: true },
+];
+
+const game = {
+  screen: "home",
+  phase: "idle", // idle | ready | running | paused | over
+  mode: null,
+  opts: null,
+  meta: null,
+  rain: null,
+  sprint: null,
+  last: null, // { run, record, previous } of the latest finished run
+};
+
+let me = { available: false, user: null, plus: "off" };
+let daily = null; // { day, seed, streak?, best?, done? }
+let cloudKeys = null; // per-key totals from the account (Plus), for the current layout
+let editingPack = null;
+
+// Old links: ?theme=matrix still chooses the theme.
+if (params.has("theme") && THEMES[params.get("theme")]) store.set("theme", params.get("theme"));
+if (params.has("preview")) store.setFlag("preview", params.get("preview") !== "0");
+if (!store.flag("langChosen") && (navigator.language ?? "").toLowerCase().match(/^(nb|nn|no)\b/)) {
+  store.settings.ui = "nb";
+  store.settings.words = "nb";
+}
+
+const hasPlus = () => !!me.user?.plus;
+/** Is the account side shown? While Plus is in preview, only to those who opened the site with ?preview=1. */
+const accountsShown = () => me.available && (me.plus === "on" || (me.plus === "preview" && store.flag("preview")));
+
+// ---------------------------------------------------------------- screens
+
+function show(screen) {
+  game.screen = screen;
+  document.body.dataset.screen = screen;
+  for (const el of document.querySelectorAll(".screen")) el.hidden = el.id !== screen;
+  if (screen !== "play") $("kb").blur();
+  if (screen === "home") renderHome();
+}
+
+let toastTimer = 0;
+function toast(text, ms = 3500) {
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($("toast").hidden = true), ms);
+}
+
+function applyTheme() {
+  const theme = renderer.setTheme(store.settings.theme);
+  const root = document.documentElement.style;
+  for (const k of ["bg", "fg", "dim", "bright", "accent", "danger", "gold"]) root.setProperty(`--${k}`, theme[k]);
+  root.setProperty("color-scheme", store.settings.theme === "paper" ? "light" : "dark");
+  document.querySelector('meta[name="theme-color"]').content = theme.bg;
+}
+
+function applySound() {
+  audio.setVolume(store.settings.volume);
+  audio.setMuted(store.settings.muted || TEST);
+  const on = !store.settings.muted;
+  $("sound-btn").textContent = on ? "♪" : "♪̸";
+  $("sound-btn").title = t(on ? "btn.sound.on" : "btn.sound.off");
+  $("sound-btn").setAttribute("aria-label", t(on ? "btn.sound.on" : "btn.sound.off"));
+  $("sound-btn").setAttribute("aria-pressed", String(!on));
+  $("sound-btn").style.opacity = on ? "1" : "0.5";
+}
+
+function applyLang() {
+  setLang(store.settings.ui);
+  document.documentElement.lang = getLang();
+  translate(document);
+  $("lang-btn").textContent = getLang() === "en" ? "NO" : "EN";
+  applySound();
+  renderOptions();
+  renderAccountBar();
+  if (game.screen === "home") renderHome();
+}
+
+function visibleModes() {
+  return MODES.filter((m) => !m.plus || accountsShown());
+}
+
+function renderHome() {
+  $("modes").innerHTML = visibleModes()
+    .map((m, i) => {
+      const extra = m.id === "daily" && daily?.done ? `<em>✓ ${esc(t("daily.done"))}</em>` : m.plus && !hasPlus() ? `<em>Plus</em>` : "";
+      return `<button type="button" class="mode${m.plus ? " plus" : ""}" data-mode="${m.id}"><kbd>${i + 1}</kbd><strong>${esc(t(`mode.${m.id}`))}</strong><span>${esc(t(`mode.${m.id}.d`))}</span>${extra}</button>`;
+    })
+    .join("");
+  $("streak").hidden = !(daily?.streak > 0);
+  if (daily?.streak > 0) $("streak").textContent = `🔥 ${t("daily.streak", { n: daily.streak })}`;
+}
+
+function options(select, list, value) {
+  select.innerHTML = list.map(([v, label]) => `<option value="${esc(v)}"${String(v) === String(value) ? " selected" : ""}>${esc(label)}</option>`).join("");
+}
+
+function renderOptions() {
+  const s = store.settings;
+  options($("opt-layout"), Object.entries(LAYOUTS).map(([id, l]) => [id, l.name]), s.layout);
+  options($("opt-words"), [["en", t("lang.en")], ["nb", t("lang.nb")]], s.words);
+  options($("opt-code"), Object.entries(CODE).map(([id, c]) => [id, c.name]), s.code);
+  options($("opt-level"), [1, 5, 10, 15, 20, 25].map((n) => [n, String(n)]), s.startLevel);
+  options($("opt-seconds"), [15, 30, 60, 120].map((n) => [n, t("seconds", { n })]), s.sprintSeconds);
+  options($("opt-theme"), Object.entries(THEMES).map(([id, th]) => [id, th.name]), s.theme);
+  options($("pack-kind"), ["words", "text", "code"].map((k) => [k, t(`packs.kind.${k}`)]), $("pack-kind").value || "text");
+  $("opt-volume").value = s.volume;
+  $("opt-zen").checked = s.zen;
+}
+
+function renderAccountBar() {
+  const shown = accountsShown();
+  $("plus-btn").hidden = !shown || hasPlus();
+  $("account-btn").hidden = !shown;
+  $("account-btn").textContent = me.user ? t("btn.account") : t("btn.login");
+}
+
+// ---------------------------------------------------------------- starting a run
+
+function newSeed() {
+  if (params.has("seed")) return Number(params.get("seed")) >>> 0;
+  return (Date.now() ^ Math.floor(Math.random() * 2 ** 32)) >>> 0;
+}
+
+/** Builds the run for a mode. Returns null (with a message shown) when it cannot be played. */
+function build(modeId, o) {
+  const s = store.settings;
+  const seed = (o.seed ?? newSeed()) >>> 0;
+  const meta = { mode: modeId, layout: s.layout, seed, variant: "" };
+  const seconds = o.seconds ?? s.sprintSeconds;
+  const lang = WORDS[o.words ?? s.words] ? (o.words ?? s.words) : "en";
+  const code = CODE[o.code ?? s.code] ? (o.code ?? s.code) : DEFAULT_CODE;
+  let random = rng(seed);
+  let rain = null;
+  let sprint = null;
+  switch (modeId) {
+    case "keys":
+      rain = { kind: "keys", next: keysSource(s.layout) };
+      meta.variant = s.layout;
+      break;
+    case "words":
+      rain = { kind: "words", next: wordsSource(WORDS[lang]) };
+      meta.variant = lang;
+      break;
+    case "code":
+      rain = { kind: "code", next: codeSource(CODE[code].tokens) };
+      meta.variant = code;
+      break;
+    case "weak": {
+      const weak = (o.weak ?? weakKeys(mergeKeys(mergeKeys({}, store.keys(s.layout)), cloudKeys ?? {}))).filter((k) => k !== "␣" && k !== "⏎");
+      if (weak.length < 2) {
+        toast(t("weak.none"));
+        return null;
+      }
+      rain = { kind: "words", next: weakSource(WORDS[lang], weak) };
+      meta.variant = s.layout;
+      meta.weak = weak;
+      break;
+    }
+    case "sprint":
+      sprint = { text: sprintWords(WORDS[lang], random), more: () => ` ${sprintWords(WORDS[lang], random)}`, durationMs: seconds * 1000 };
+      meta.variant = `${lang}:${seconds}`;
+      break;
+    case "codesprint":
+      sprint = { text: sprintCode(CODE[code].snippets, random), more: () => `\n${sprintCode(CODE[code].snippets, random)}`, durationMs: seconds * 1000 };
+      meta.variant = `${code}:${seconds}`;
+      break;
+    case "daily": {
+      // The same text for everyone that day: English words, 60 seconds, the day's seed.
+      const day = daily?.day ?? today();
+      meta.seed = daily?.seed ?? dailySeed(day);
+      random = rng(meta.seed);
+      sprint = { text: sprintWords(WORDS.en, random, 400), durationMs: 60000 };
+      meta.variant = day;
+      break;
+    }
+    case "pack": {
+      const pack = o.pack;
+      if (!pack?.content) return null;
+      if (pack.kind === "words") rain = { kind: "words", next: packSource(pack.content, pack.kind) };
+      else {
+        const text = sprintPack(pack.content, pack.kind, random);
+        sprint = { text, more: () => (pack.kind === "code" ? "\n" : " ") + text, durationMs: seconds * 1000 };
+      }
+      meta.variant = `${pack.kind}:${String(pack.name ?? "").slice(0, 30)}`;
+      break;
+    }
+    default:
+      return null;
+  }
+  if (rain) {
+    rain.zen = o.zen ?? s.zen;
+    rain.level = Math.max(1, Math.floor(o.level ?? s.startLevel));
+    rain.random = random;
+    if (rain.zen) meta.variant += ":zen";
+  }
+  return { meta, rain, sprint };
+}
+
+function begin(modeId, o = {}) {
+  const built = build(modeId, o);
+  if (!built) return false;
+  game.mode = modeId;
+  game.opts = o;
+  game.meta = built.meta;
+  game.last = null;
+  store.setFlag("lastMode", modeId === "pack" ? "keys" : modeId);
+  show("play");
+  $("rain").hidden = !built.rain;
+  $("sprint").hidden = !built.sprint;
+  renderer.reset();
+  const cols = fit();
+  game.rain = built.rain ? createRain({ ...built.rain, cols }) : null;
+  game.sprint = built.sprint ? createSprint(built.sprint) : null;
+  buildHud();
+  if (game.sprint) {
+    // A sprint starts with the first key, so there is nothing to wait for.
+    game.phase = "running";
+    $("overlay").hidden = true;
+    renderSprint();
+    toast(t("ready.sprint"), 2500);
+  } else {
+    game.phase = "ready";
+    overlay(t("ready"), t("ready.start"), false);
+  }
+  hud();
+  focusKeyboard();
+  return true;
+}
+
+function overlay(title, text, buttons) {
+  $("overlay-title").textContent = title;
+  $("overlay-text").textContent = text;
+  $("overlay").querySelector(".row").hidden = !buttons;
+  $("overlay").hidden = false;
+}
+
+function go() {
+  if (game.phase !== "ready" && game.phase !== "paused") return;
+  audio.unlock();
+  game.phase = "running";
+  $("overlay").hidden = true;
+  focusKeyboard();
+}
+
+function pause() {
+  if (game.phase !== "running") return;
+  game.phase = "paused";
+  overlay(t("paused"), t("paused.resume"), true);
+}
+
+function quit() {
+  // A practice run has no end of its own: leaving it is how it is finished.
+  const typed = game.rain ? game.rain.hits : (game.sprint?.hits ?? 0);
+  if (game.rain?.zen && typed > 0 && game.phase !== "over") {
+    game.phase = "running";
+    finish();
+    return;
+  }
+  game.phase = "idle";
+  show("home");
+}
+
+function fit() {
+  const stage = $("stage");
+  return renderer.resize(stage.clientWidth, stage.clientHeight);
+}
+
+function focusKeyboard() {
+  // Only touch devices need the hidden input; with it focused on a desktop, some key presses would be doubled.
+  if (matchMedia("(pointer: coarse)").matches) $("kb").focus({ preventScroll: true });
+}
+
+// ---------------------------------------------------------------- playing
+
+function sound(events) {
+  const combo = game.rain?.combo ?? game.sprint?.combo ?? 0;
+  for (const e of events) {
+    if (e.type === "hit") {
+      if (!events.some((x) => x.type === "clear")) audio.hit(combo);
+    } else if (e.type === "clear") audio.clear(combo);
+    else if (e.type === "miss") audio.miss();
+    else if (e.type === "life") audio.life();
+    else if (e.type === "level") audio.level();
+    else if (e.type === "wave") audio.wave();
+    else if (e.type === "bomb") audio.bomb();
+  }
+}
+
+function handle(events) {
+  if (events.length === 0) return;
+  sound(events);
+  if (game.rain) renderer.react(events);
+  if (events.some((e) => e.type === "over")) finish();
+}
+
+/** Moves the game clock. Called by the frame loop, and by keysmash.step() in test mode. */
+function advance(ms) {
+  let left = ms;
+  while (left > 0 && game.phase === "running") {
+    const d = Math.min(16, left);
+    left -= d;
+    handle(game.rain ? step(game.rain, d) : sprintStep(game.sprint, d));
+  }
+  hud();
+}
+
+/** One typed key: a single character, "Enter" or "Backspace". */
+function press(key) {
+  if (game.screen !== "play") return;
+  if (game.phase === "ready" || game.phase === "paused") {
+    if (key === " " || key === "Enter") go();
+    return;
+  }
+  if (game.phase !== "running") return;
+  audio.unlock();
+  if (game.rain) {
+    if (key === "Backspace") release(game.rain);
+    else if (key !== "Enter") handle(rainType(game.rain, key));
+  } else {
+    handle(sprintType(game.sprint, key));
+    renderSprint();
+  }
+  hud();
+}
+
+let hudEls = {};
+function buildHud() {
+  const fields = game.rain ? ["score", "level", ...(game.rain.zen ? [] : ["lives"]), "streak", "wpm", "acc"] : ["time", "wpm", "acc", "streak"];
+  $("hud").innerHTML = fields.map((f) => `<span class="${f}">${esc(t(`hud.${f}`))}<b id="hud-${f}"></b></span>`).join("");
+  hudEls = Object.fromEntries(fields.map((f) => [f, $(`hud-${f}`)]));
+  $("progress").hidden = !game.rain || game.rain.zen;
+}
+
+function hud() {
+  const set = (k, v) => {
+    if (hudEls[k] && hudEls[k].textContent !== v) hudEls[k].textContent = v;
+  };
+  if (game.rain) {
+    const s = game.rain;
+    set("score", String(s.score));
+    set("level", String(s.level));
+    set("lives", "♥".repeat(Math.max(0, s.lives)) + "♡".repeat(Math.max(0, START_LIVES - s.lives)));
+    set("streak", `${s.combo} ×${multiplier(s.combo)}`);
+    hudEls.streak?.parentElement.classList.toggle("hot", s.combo >= 10);
+    set("wpm", String(Math.round(wpm(s))));
+    set("acc", `${Math.round(accuracy(s) * 100)}%`);
+    $("progress").firstElementChild.style.width = `${Math.min(100, (100 * s.progress) / levelNeed(s))}%`;
+  } else if (game.sprint) {
+    const s = game.sprint;
+    set("time", `${Math.ceil((s.durationMs - s.time) / 1000)}`);
+    set("wpm", String(Math.round(sprintWpm(s))));
+    set("acc", `${Math.round(sprintAccuracy(s) * 100)}%`);
+    set("streak", String(s.combo));
+  }
+}
+
+function renderSprint() {
+  const s = game.sprint;
+  const end = Math.min(s.chars.length, s.pos + 700);
+  let html = "";
+  let cls = null;
+  let buf = "";
+  const flush = () => {
+    if (buf) html += cls ? `<span class="${cls}">${buf}</span>` : buf;
+    buf = "";
+  };
+  for (let i = 0; i < end; i++) {
+    const c = i === s.pos ? "cur" : (s.state[i] ?? "");
+    if (c !== cls) {
+      flush();
+      cls = c;
+    }
+    const shown = s.state[i] === "bad" && s.chars[i] !== "\n" ? (s.wrong[i] === " " ? "␣" : (s.wrong[i] ?? "?")) : s.chars[i];
+    buf += shown === "\n" ? `<span class="nl">⏎</span>\n` : esc(shown);
+  }
+  flush();
+  const box = $("sprint-text");
+  box.innerHTML = html;
+  const cur = box.querySelector(".cur");
+  if (cur) {
+    // Whole lines only, with the line being typed as the second one shown.
+    const line = parseFloat(getComputedStyle(box).lineHeight) || cur.offsetHeight;
+    box.scrollTop = Math.max(0, Math.round((cur.offsetTop - line) / line) * line);
+  }
+}
+
+// ---------------------------------------------------------------- finishing
+
+function finish() {
+  if (game.phase === "over") return;
+  game.phase = "over";
+  const meta = { ...game.meta, at: Date.now() };
+  const run = game.rain ? summary(game.rain, meta) : sprintSummary(game.sprint, meta);
+  let record = false;
+  let previous = store.best(run);
+  if (run.chars > 0) ({ record, previous } = store.addRun(run));
+  game.last = { run, record, previous };
+  if (run.chars > 0 && hasPlus()) {
+    const { mode, variant, layout, durationMs, score, wpm: speed, accuracy: acc, level, chars, at, keys } = run;
+    api.saveRun({ mode, variant, layout, durationMs, score, wpm: speed, accuracy: acc, level, chars, at, keys }).catch(() => {});
+    if (game.mode === "daily" && daily && !daily.done) {
+      api
+        .saveDaily({ day: game.meta.variant, score, wpm: speed, accuracy: acc })
+        .then((r) => {
+          daily = { ...daily, ...r };
+          renderHome();
+        })
+        .catch(() => {});
+    }
+  }
+  if (game.mode === "daily" && daily) daily.done = true;
+  if (record && previous) audio.record();
+  else audio.over();
+  if (TEST) showResults();
+  else setTimeout(showResults, game.rain ? 900 : 350);
+}
+
+const modeName = (run) => t(`mode.${run.mode}`) + (run.variant.endsWith(":zen") ? ` (${t("opt.zen").split(" (")[0]})` : "");
+
+function tiles(el, list) {
+  el.innerHTML = list.map(([label, value]) => `<div class="tile"><span>${esc(label)}</span><b>${esc(value)}</b></div>`).join("");
+}
+
+function keyboard(el, layoutId, keys) {
+  const h = heat(keys);
+  const rows = [DIGITS.join(""), ...(LAYOUTS[layoutId] ?? LAYOUTS.qwerty).rows];
+  el.innerHTML = rows
+    .map((row) => `<div>${[...row].map((c) => (h[c] === undefined ? `<i>${esc(c)}</i>` : `<i data-heat style="--heat:${h[c].toFixed(2)}" title="${esc(keyTitle(keys[c]))}">${esc(c)}</i>`)).join("")}</div>`)
+    .join("");
+}
+
+function keyTitle(v) {
+  if (!v) return "";
+  const [hits, misses, ms] = Array.isArray(v) ? v : [v.hits, v.misses, v.ms];
+  return `${hits} ✓  ${misses} ✗${hits ? `  ${Math.round(ms / hits)} ms` : ""}`;
+}
+
+const asTotals = (runKeys) => mergeKeys({}, runKeys);
+const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+
+function showResults() {
+  const { run, record, previous } = game.last;
+  $("res-title").textContent = game.sprint ? (game.sprint.time >= game.sprint.durationMs ? t("res.time") : t("res.done")) : game.rain?.zen ? t("res.done") : t("res.over");
+  $("res-best").hidden = !(record && run.chars > 0);
+  $("res-best").textContent = `★ ${t("res.best")}`;
+  const list = [
+    [t("hud.score"), String(run.score)],
+    [t("hud.wpm"), String(Math.round(run.wpm))],
+    [t("hud.acc"), `${Math.round(run.accuracy * 100)}%`],
+  ];
+  if (game.rain && !game.rain.zen) list.push([t("hud.level"), String(run.level)]);
+  if (run.rawWpm !== undefined) list.push([t("res.raw"), String(Math.round(run.rawWpm))]);
+  list.push([t("res.combo"), String(run.maxCombo)], [t("res.chars"), String(run.chars)], [t("hud.time"), clock(run.durationMs)]);
+  tiles($("res-tiles"), list);
+  $("res-prev").textContent = previous && !record ? t("res.prev", { score: previous.score, wpm: Math.round(previous.wpm) }) : "";
+  const totals = asTotals(run.keys);
+  const weak = weakKeys(totals, 6, 2);
+  $("res-weak").textContent = weak.length ? weak.map((k) => k.toUpperCase()).join("  ") : t("res.none");
+  keyboard($("res-keyboard"), run.layout, totals);
+  const up = $("res-upsell");
+  up.hidden = !(accountsShown() && !hasPlus());
+  if (!up.hidden) up.innerHTML = `${esc(t("plus.f2"))} <button type="button" class="pill" data-go="plus">Plus</button>`;
+  $("copy-btn").textContent = t("btn.copy");
+  show("results");
+}
+
+function shareText() {
+  const { run } = game.last;
+  return `${t("share.text", { mode: modeName(run), wpm: Math.round(run.wpm), acc: `${Math.round(run.accuracy * 100)}%`, score: run.score })} · https://keysmash.no`;
+}
+
+// ---------------------------------------------------------------- statistics
+
+function runTable(runs) {
+  if (runs.length === 0) return `<p class="muted">${esc(t("stats.empty"))}</p>`;
+  const fmt = new Intl.DateTimeFormat(getLang(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return `<div class="scroll"><table><thead><tr><th></th><th></th><th class="num">${esc(t("hud.score"))}</th><th class="num">${esc(t("hud.wpm"))}</th><th class="num">${esc(t("hud.acc"))}</th><th class="num">${esc(t("hud.level"))}</th><th></th></tr></thead><tbody>${runs
+    .map((r) => `<tr><td>${esc(modeName(r))}</td><td>${esc(r.variant.replace(/:zen$/, ""))}</td><td class="num">${r.score}</td><td class="num">${Math.round(r.wpm)}</td><td class="num">${Math.round(r.accuracy * 100)}%</td><td class="num">${r.level || ""}</td><td>${esc(fmt.format(new Date(r.at)))}</td></tr>`)
+    .join("")}</tbody></table></div>`;
+}
+
+async function showStats() {
+  const layout = store.settings.layout;
+  const local = store.keys(layout);
+  $("stats-bests").innerHTML = runTable(Object.values(store.bests()).sort((a, b) => b.at - a.at));
+  $("stats-recent").innerHTML = runTable(store.runs().slice(0, 20));
+  $("stats-keys-title").textContent = t("stats.keys", { layout: LAYOUTS[layout].name });
+  const paint = (keys) => {
+    keyboard($("stats-keyboard"), layout, keys);
+    const weak = weakKeys(keys, 8);
+    $("stats-weak").textContent = weak.length ? `${t("res.weak")}: ${weak.map((k) => k.toUpperCase()).join("  ")}` : "";
+  };
+  paint(local);
+  $("stats-cloud").hidden = true;
+  show("stats");
+  if (!hasPlus()) return;
+  try {
+    const cloud = await api.stats(layout);
+    cloudKeys = cloud.keys;
+    paint(cloud.keys);
+    tiles($("cloud-tiles"), [
+      [t("stats.runs"), String(cloud.totals.runs)],
+      [t("stats.charsTotal"), String(cloud.totals.chars)],
+      [t("stats.timeTotal"), clock(cloud.totals.timeMs)],
+      ...Object.entries(cloud.totals.bestWpm ?? {}).map(([mode, v]) => [`${t(`mode.${mode}`)} ${t("hud.wpm")}`, String(Math.round(v))]),
+    ]);
+    const days = [...cloud.days].sort((a, b) => a.day.localeCompare(b.day));
+    const max = Math.max(1, ...days.map((d) => d.wpm));
+    $("cloud-days").innerHTML = days.map((d) => `<i style="height:${Math.round((100 * d.wpm) / max)}%" title="${esc(d.day)}: ${Math.round(d.wpm)} ${esc(t("hud.wpm"))}, ${d.runs} ${esc(t("stats.runs").toLowerCase())}"></i>`).join("");
+    $("stats-cloud").hidden = false;
+  } catch {
+    // The local numbers are already shown.
+  }
+}
+
+// ---------------------------------------------------------------- account and Plus
+
+const price = () => {
+  const p = me.price ?? { amount: 4900, currency: "nok" };
+  return new Intl.NumberFormat(getLang(), { style: "currency", currency: p.currency.toUpperCase(), maximumFractionDigits: p.amount % 100 ? 2 : 0 }).format(p.amount / 100);
+};
+
+function showPlus() {
+  const buy = $("buy-btn");
+  $("plus-state").textContent = hasPlus() ? t("plus.have") : t("plus.once");
+  buy.hidden = hasPlus();
+  buy.textContent = me.user ? t("btn.buy", { price: price() }) : t("plus.login");
+  $("plus-help").textContent = me.user ? "" : t("plus.loginHelp");
+  $("account").hidden = !me.user;
+  if (me.user) {
+    $("acct-state").textContent = me.user.plus && me.user.plusSince ? t("acct.since", { date: new Intl.DateTimeFormat(getLang(), { dateStyle: "long" }).format(new Date(me.user.plusSince)) }) : t("acct.free");
+  }
+  show("plus");
+}
+
+async function buy() {
+  if (!me.user) return api.login("/?buy=1");
+  try {
+    const { url } = await api.checkout();
+    location.href = url;
+  } catch (e) {
+    toast(t(e.code === "plus_off" ? "plus.off" : e.code === "already_plus" ? "plus.have" : "plus.error"));
+  }
+}
+
+async function loadAccount() {
+  me = await api.me();
+  renderAccountBar();
+  try {
+    daily = me.available ? await api.daily() : { day: today(), seed: dailySeed(today()) };
+  } catch {
+    daily = { day: today(), seed: dailySeed(today()) };
+  }
+  if (game.screen === "home") renderHome();
+}
+
+/** What the address says after coming back from the login or from Stripe. */
+async function afterReturn() {
+  const clean = () => history.replaceState(null, "", location.pathname);
+  if (params.get("login") === "failed") {
+    toast(t("login.failed"));
+    clean();
+  } else if (params.get("plus") === "cancel") {
+    toast(t("plus.cancel"));
+    clean();
+  } else if (params.get("plus") === "ok") {
+    clean();
+    try {
+      const r = await api.confirm(params.get("session") ?? "");
+      if (r.plus) {
+        me = await api.me();
+        renderAccountBar();
+        toast(t("plus.thanks"), 6000);
+        showPlus();
+      } else toast(t("plus.pending"), 6000);
+    } catch {
+      toast(t("plus.pending"), 6000);
+    }
+  } else if (params.has("buy") && me.user) {
+    clean();
+    hasPlus() ? showPlus() : buy();
+  }
+}
+
+// ---------------------------------------------------------------- own texts (Plus)
+
+async function showPacks() {
+  show("packs");
+  $("pack-form").hidden = true;
+  $("packs-list").innerHTML = "";
+  try {
+    const { packs } = await api.packs();
+    $("packs-list").innerHTML =
+      packs.length === 0
+        ? `<p class="muted">${esc(t("packs.empty"))}</p>`
+        : packs
+            .map((p) => `<div class="pack"><b>${esc(p.name)}</b><span class="muted">${esc(t(`packs.kind.${p.kind}`))}</span><span class="grow"></span><button type="button" class="primary" data-pack-play="${esc(p.id)}">${esc(t("btn.play"))}</button><button type="button" data-pack-edit="${esc(p.id)}">${esc(t("btn.edit"))}</button><button type="button" class="danger" data-pack-del="${esc(p.id)}">${esc(t("btn.remove"))}</button></div>`)
+            .join("");
+  } catch {
+    toast(t("plus.error"));
+  }
+}
+
+function editPack(pack) {
+  editingPack = pack?.id ?? null;
+  $("pack-name").value = pack?.name ?? "";
+  $("pack-kind").value = pack?.kind ?? "text";
+  $("pack-content").value = pack?.content ?? "";
+  $("pack-form").hidden = false;
+  $("pack-name").focus();
+}
+
+// ---------------------------------------------------------------- input
+
+const typing = (el) => el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT") && el.id !== "kb";
+
+document.addEventListener("keydown", (e) => {
+  if (typing(e.target)) return;
+  const shortcut = (e.ctrlKey || e.metaKey) && !e.altKey; // AltGr is reported as Ctrl+Alt: that is typing
+  if (shortcut) return;
+  if (game.screen === "play") {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (game.phase === "running") pause();
+      else if (game.phase === "paused" || game.phase === "ready") quit();
+      return;
+    }
+    if (e.key === "Tab") return;
+    if (e.key.length === 1 || e.key === "Enter" || e.key === "Backspace") {
+      // Space would scroll, Backspace go back, and ' and / open Firefox's quick find.
+      e.preventDefault();
+      if (!e.repeat || game.phase === "running") press(e.key);
+    }
+    return;
+  }
+  if (e.key === "Escape" && game.screen !== "home") {
+    e.preventDefault();
+    show("home");
+  } else if (game.screen === "results" && e.key === "Enter") {
+    e.preventDefault();
+    begin(game.mode, game.opts);
+  } else if (game.screen === "home" && !e.repeat) {
+    const list = visibleModes();
+    const n = Number(e.key);
+    if (e.key === "Enter" && document.activeElement?.tagName !== "BUTTON" && document.activeElement?.tagName !== "SUMMARY") {
+      e.preventDefault();
+      choose(list.some((m) => m.id === store.flag("lastMode")) ? store.flag("lastMode") : "keys");
+    } else if (n >= 1 && n <= list.length) {
+      e.preventDefault();
+      choose(list[n - 1].id);
+    }
+  }
+});
+
+// Touch keyboards: the characters arrive as input events on the hidden field.
+$("kb").addEventListener("input", (e) => {
+  if (e.inputType === "deleteContentBackward") press("Backspace");
+  else if (e.inputType === "insertLineBreak") press("Enter");
+  else for (const ch of e.data ?? "") press(ch);
+  $("kb").value = "";
+});
+$("kb").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.isComposing) press("Enter");
+});
+
+function choose(modeId) {
+  audio.unlock();
+  const mode = MODES.find((m) => m.id === modeId);
+  if (!mode) return;
+  if (mode.plus && !hasPlus()) return showPlus();
+  if (modeId === "pack") return showPacks();
+  begin(modeId);
+}
+
+$("modes").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-mode]");
+  if (b) choose(b.dataset.mode);
+});
+
+$("stage").addEventListener("pointerdown", (e) => {
+  if (e.target.closest("button")) return;
+  focusKeyboard();
+  if (game.phase === "ready") go();
+});
+
+const on = (id, fn) => $(id).addEventListener("click", fn);
+on("logo", () => (game.screen === "play" && game.phase === "running" ? pause() : game.screen === "play" ? quit() : show("home")));
+on("resume-btn", go);
+on("restart-btn", () => begin(game.mode, game.opts));
+on("quit-btn", quit);
+on("again-btn", () => begin(game.mode, game.opts));
+on("res-home-btn", () => show("home"));
+on("stats-home-btn", () => show("home"));
+on("plus-home-btn", () => show("home"));
+on("packs-home-btn", () => show("home"));
+on("stats-btn", () => {
+  if (game.phase === "running") pause();
+  showStats();
+});
+on("plus-btn", showPlus);
+on("account-btn", () => (me.user ? showPlus() : api.login("/")));
+on("buy-btn", buy);
+on("sound-btn", () => {
+  store.set("muted", !store.settings.muted);
+  applySound();
+  audio.unlock();
+  if (game.screen === "play") focusKeyboard();
+});
+on("lang-btn", () => {
+  store.set("ui", getLang() === "en" ? "nb" : "en");
+  store.setFlag("langChosen", true);
+  applyLang();
+});
+on("copy-btn", async () => {
+  try {
+    await navigator.clipboard.writeText(shareText());
+    $("copy-btn").textContent = t("btn.copied");
+  } catch {
+    toast(shareText(), 8000);
+  }
+});
+on("clear-btn", () => {
+  if (!confirm(t("stats.confirm"))) return;
+  store.clear();
+  showStats();
+});
+on("logout-btn", async () => {
+  await api.logout().catch(() => {});
+  cloudKeys = null;
+  await loadAccount();
+  show("home");
+});
+on("delete-btn", async () => {
+  if (!confirm(t("acct.confirm"))) return;
+  try {
+    await api.deleteAccount();
+    cloudKeys = null;
+    await loadAccount();
+    show("home");
+    toast(t("acct.deleted"));
+  } catch {
+    toast(t("plus.error"));
+  }
+});
+$("results").addEventListener("click", (e) => {
+  if (e.target.closest('[data-go="plus"]')) showPlus();
+});
+on("pack-new", () => editPack(null));
+on("pack-cancel", () => ($("pack-form").hidden = true));
+$("pack-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api.savePack({ name: $("pack-name").value.trim(), kind: $("pack-kind").value, content: $("pack-content").value }, editingPack);
+    showPacks();
+  } catch (err) {
+    toast(err.code === "too_many" ? "50 max" : t("plus.error"));
+  }
+});
+$("packs-list").addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  try {
+    if (b.dataset.packPlay) begin("pack", { pack: await api.pack(b.dataset.packPlay) });
+    else if (b.dataset.packEdit) editPack(await api.pack(b.dataset.packEdit));
+    else if (b.dataset.packDel && confirm(t("packs.confirm"))) {
+      await api.deletePack(b.dataset.packDel);
+      showPacks();
+    }
+  } catch {
+    toast(t("plus.error"));
+  }
+});
+
+$("options").addEventListener("submit", (e) => e.preventDefault());
+$("options").addEventListener("change", (e) => {
+  const map = { "opt-layout": "layout", "opt-words": "words", "opt-code": "code", "opt-theme": "theme" };
+  const id = e.target.id;
+  if (map[id]) store.set(map[id], e.target.value);
+  else if (id === "opt-level") store.set("startLevel", Number(e.target.value));
+  else if (id === "opt-seconds") store.set("sprintSeconds", Number(e.target.value));
+  else if (id === "opt-zen") store.set("zen", e.target.checked);
+  if (id === "opt-theme") applyTheme();
+  if (id === "opt-layout") cloudKeys = null;
+});
+$("opt-volume").addEventListener("input", (e) => {
+  store.set("volume", Number(e.target.value));
+  if (store.settings.muted) store.set("muted", false);
+  applySound();
+  audio.unlock();
+  audio.hit(0);
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && !TEST) pause();
+});
+window.addEventListener("blur", () => {
+  if (!TEST && game.rain) pause();
+});
+
+let resizeTimer = 0;
+const refit = () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (game.screen !== "play") return;
+    const cols = fit();
+    if (game.rain) {
+      game.rain.cols = cols;
+      for (const d of game.rain.drops) d.x = Math.max(0, Math.min(d.x, cols - d.text.length));
+    }
+  }, 100);
+};
+window.addEventListener("resize", refit);
+window.visualViewport?.addEventListener("resize", () => {
+  // A touch keyboard does not always shrink the page: follow the part that can be seen.
+  document.body.style.height = `${window.visualViewport.height}px`;
+  refit();
+});
+
+// ---------------------------------------------------------------- the loop
+
+let lastFrame = performance.now();
+function frame(now) {
+  const dt = Math.min(100, now - lastFrame);
+  lastFrame = now;
+  if (game.screen === "play") {
+    if (!TEST && game.phase === "running") advance(dt);
+    if (game.rain) renderer.draw(game.rain, dt);
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- for programs and language models
+
+function snapshot() {
+  const base = { screen: game.screen, phase: game.phase, mode: game.mode, variant: game.meta?.variant ?? null, seed: game.meta?.seed ?? null, test: TEST };
+  if (game.screen === "play" && game.rain) {
+    const s = game.rain;
+    const low = lowest(s);
+    return {
+      ...base,
+      kind: "rain",
+      time: Math.round(s.time),
+      score: s.score,
+      level: s.level,
+      lives: s.zen ? null : s.lives,
+      streak: s.combo,
+      wpm: Math.round(wpm(s) * 10) / 10,
+      accuracy: Math.round(accuracy(s) * 1000) / 1000,
+      hits: s.hits,
+      misses: s.misses,
+      target: s.target,
+      lowest: low?.id ?? null,
+      drops: [...s.drops].sort((a, b) => b.y - a.y).map((d) => ({ id: d.id, text: d.text, left: d.text.slice(d.typed), y: Math.round(d.y * 1000) / 1000, x: d.x, gold: d.gold, caseSensitive: d.cs })),
+    };
+  }
+  if (game.screen === "play" && game.sprint) {
+    const s = game.sprint;
+    return {
+      ...base,
+      kind: "sprint",
+      time: Math.round(s.time),
+      left: Math.round(s.durationMs - s.time),
+      wpm: Math.round(sprintWpm(s) * 10) / 10,
+      accuracy: Math.round(sprintAccuracy(s) * 1000) / 1000,
+      hits: s.hits,
+      misses: s.misses,
+      pos: s.pos,
+      next: s.chars[s.pos] ?? null,
+      upcoming: s.chars.slice(s.pos, s.pos + 80).join(""),
+    };
+  }
+  return { ...base, result: game.last?.run ?? null, record: game.last?.record ?? null };
+}
+
+const HELP = `keysmash: play and check the game without looking at the screen.
+Open the page with ?test=1 to stop the clock (time only moves with step()) and silence the sound; add &seed=123 for a repeatable run.
+  keysmash.modes()                 the modes that can be started
+  keysmash.start(mode, options)    options: { seed, level, zen, seconds, words: "en"|"nb", code, weak: [...], pack: {name, kind, content} }
+  keysmash.type("text")            types the characters; "\\n" is Enter and "\\b" is Backspace. The first Space or Enter starts a rain run.
+  keysmash.step(ms)                moves the game clock (test mode)
+  keysmash.state()                 the game as an object: score, lives, drops (lowest first) or the sprint text ahead
+  keysmash.text()                  the same as text: what a person would see
+  keysmash.autoplay({ ms, wpm, errorRate })   a simulated player for that much game time (test mode); returns state()
+  keysmash.pause() / resume() / home() / results()
+Every call returns the new state (text() returns a string).`;
+
+function describe() {
+  if (game.screen === "play" && game.rain) return `[${game.phase}] ${game.mode} ${game.meta.variant}\n${rainText(game.rain)}`;
+  if (game.screen === "play" && game.sprint) return `[${game.phase}] ${game.mode} ${game.meta.variant}\n${sprintText(game.sprint)}`;
+  const visible = [...document.querySelectorAll(`#${game.screen} h2, #${game.screen} h3, #${game.screen} p, #${game.screen} .tile, #${game.screen} button, #${game.screen} tr`)]
+    .filter((el) => el.offsetParent !== null && !el.closest("form"))
+    .map((el) => (el.tagName === "BUTTON" ? `[${el.innerText.replace(/\s+/g, " ").trim()}]` : el.innerText.replace(/\s+/g, " ").trim()))
+    .filter(Boolean);
+  return `screen: ${game.screen}\n${visible.join("\n")}`;
+}
+
+window.keysmash = {
+  help: () => HELP,
+  modes: () => visibleModes().map((m) => m.id),
+  start(mode, options = {}) {
+    if (!begin(mode, options)) return { error: "cannot start", ...snapshot() };
+    return snapshot();
+  },
+  type(text) {
+    for (const ch of String(text)) press(ch === "\n" ? "Enter" : ch === "\b" ? "Backspace" : ch);
+    return snapshot();
+  },
+  step(ms) {
+    advance(Number(ms) || 0);
+    return snapshot();
+  },
+  autoplay({ ms = 10000, wpm: speed = 40, errorRate = 0 } = {}) {
+    if (game.phase === "ready") go();
+    const perKey = 60000 / (speed * 5);
+    const random = rng(game.meta?.seed ?? 1);
+    for (let left = ms; left > 0 && game.phase === "running"; left -= perKey) {
+      advance(perKey);
+      if (game.phase !== "running") break;
+      let next = null;
+      if (game.rain) {
+        const d = game.rain.target !== null ? game.rain.drops.find((x) => x.id === game.rain.target) : lowest(game.rain);
+        next = d ? d.text[d.typed] : null;
+      } else next = game.sprint.chars[game.sprint.pos] ?? null;
+      if (next !== null) press(random() < errorRate ? "§" : next === "\n" ? "Enter" : next);
+    }
+    return snapshot();
+  },
+  pause() {
+    pause();
+    return snapshot();
+  },
+  resume() {
+    go();
+    return snapshot();
+  },
+  home() {
+    game.phase = "idle";
+    show("home");
+    return snapshot();
+  },
+  results: () => game.last,
+  state: snapshot,
+  text: describe,
+};
+
+// ---------------------------------------------------------------- start
+
+applyTheme();
+applyLang();
+show("home");
+requestAnimationFrame(frame);
+loadAccount().then(afterReturn);
