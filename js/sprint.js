@@ -3,6 +3,8 @@
 // A wrong character is shown as typed and the cursor moves on; Backspace goes back. At the end of
 // a line Enter is typed, and the indentation of the next line is filled in, as an editor does.
 
+import { streakTier } from "./engine.js";
+
 const MAX_KEY_MS = 2000;
 const MAX_WRONG_RUN = 8; // after this many wrong characters in a row the cursor stops moving
 
@@ -27,6 +29,10 @@ export function createSprint(o) {
     misses: 0,
     combo: 0,
     maxCombo: 0,
+    words: 0, // words in a row typed without a wrong key (one that was corrected counts as wrong)
+    maxWords: 0,
+    wordLen: 0, // of the word being typed: its characters so far, and whether all of them were right at once
+    wordClean: true,
     keys: {},
     lastHitAt: null,
   };
@@ -87,10 +93,23 @@ export function sprintType(s, key) {
     if (s.lastHitAt !== null) k.ms += Math.min(MAX_KEY_MS, s.time - s.lastHitAt);
     s.lastHitAt = s.time;
     events.push({ type: "hit", char: expected });
+    if (expected === " " || expected === "\n") {
+      // The end of a word: it counts when it had no wrong key in it.
+      if (s.wordLen > 0 && s.wordClean) {
+        s.words++;
+        if (s.words > s.maxWords) s.maxWords = s.words;
+        const tier = streakTier(s.words);
+        if (tier) events.push({ type: "streak", words: s.words, tier });
+      }
+      s.wordLen = 0;
+      s.wordClean = true;
+    } else s.wordLen++;
     if (expected === "\n") skipIndent(s);
   } else {
     s.misses++;
     s.combo = 0;
+    s.words = 0;
+    s.wordClean = false;
     keyOf(s, expected).misses++;
     events.push({ type: "miss", char: ch, expected });
     if (wrongRun(s) < MAX_WRONG_RUN) {
@@ -146,6 +165,7 @@ export function sprintSummary(s, meta) {
     level: 0,
     chars: correctChars(s),
     maxCombo: s.maxCombo,
+    maxWords: s.maxWords,
     at: meta.at,
     keys,
   };

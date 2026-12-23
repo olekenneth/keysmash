@@ -151,6 +151,54 @@ await check("real key presses reach the game, with capitals and symbols", async 
   await close();
 });
 
+await check("a streak of flawless words is shouted about: BAZINGA! in the sprint and in the rain", async () => {
+  const { page, ks, problems, close } = await open();
+  let s = await ks(() => {
+    keysmash.start("sprint", { seconds: 30, words: "en" });
+    let now = keysmash.state();
+    // four words and the fifth but for its space: nothing yet
+    const five = now.upcoming.split(" ").slice(0, 5).join(" ");
+    return keysmash.type(five);
+  });
+  assert.deepEqual([s.words, s.shout], [4, null]);
+  assert.equal(await page.locator("#shout").isVisible(), false);
+  s = await ks(() => keysmash.type(" "));
+  assert.deepEqual([s.words, s.shout], [5, { words: 5, tier: 1, text: "Nice! Bazinga!" }]);
+  assert.equal(await page.locator("#shout").isVisible(), true);
+  assert.equal(await page.locator("#shout-word i").count(), 8);
+  assert.equal((await page.locator("#shout").innerText()).replace(/\s+/g, " "), "NICE! B A Z I N G A ! 5 WORDS IN A ROW");
+  assert.equal(await page.locator("#hud-words").innerText(), "5");
+  // a wrong key and the streak is gone; the shout goes away by itself
+  s = await ks(() => keysmash.type("§"));
+  assert.deepEqual([s.words, s.maxWords], [0, 5]);
+  await page.waitForFunction(() => document.getElementById("shout").hidden, null, { timeout: 4000 });
+  s = await ks(() => keysmash.step(31000));
+  assert.equal(s.result.maxWords, 5);
+  assert.match(await ks(() => keysmash.text()), /LONGEST WORD STREAK 5/i);
+
+  s = await ks(() => {
+    keysmash.start("words", { zen: true, seed: 3 });
+    keysmash.type(" ");
+    for (let i = 0; i < 400 && keysmash.state().words < 10; i++) {
+      const now = keysmash.step(120);
+      if (now.drops[0]) keysmash.type(now.drops[0].left);
+    }
+    return keysmash.state();
+  });
+  assert.deepEqual([s.words, s.shout], [10, { words: 10, tier: 2, text: "Double Bazinga!" }]);
+  assert.equal(await page.locator("#shout").getAttribute("data-tier"), "2");
+  // single keys are no words
+  s = await ks(() => {
+    keysmash.start("keys", { zen: true });
+    keysmash.type(" ");
+    return keysmash.autoplay({ ms: 20000, wpm: 40 });
+  });
+  assert.ok(s.streak > 10 && s.words === 0 && s.shout === null, JSON.stringify([s.streak, s.words, s.shout]));
+  assert.equal(await page.locator("#hud-words").count(), 0);
+  assert.deepEqual(problems, []);
+  await close();
+});
+
 await check("sprint: wrong keys show, Backspace fixes, time runs out", async () => {
   const { page, ks, problems, close } = await open();
   let s = await ks(() => keysmash.start("sprint", { seconds: 15 }));

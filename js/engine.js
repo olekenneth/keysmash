@@ -32,6 +32,15 @@ const MAX_KEY_MS = 2000; // a pause longer than this is not counted as the time 
 const BREATHER_MS = 1200; // quiet time after a life is lost
 const EMPTY_REFILL_MS = 150;
 const GOLD_CHANCE = 0.04;
+
+/** The lengths of a streak of words typed without a single wrong key that are shouted about. */
+export const STREAKS = [5, 10, 20, 30, 50, 75, 100];
+/** How big a streak of `n` flawless words is: 1, 2, ... when `n` is one of the lengths to shout about (and every 50th after them), otherwise 0. */
+export function streakTier(n) {
+  const i = STREAKS.indexOf(n);
+  if (i >= 0) return i + 1;
+  return n > 100 && n % 50 === 0 ? STREAKS.length + 1 : 0;
+}
 const WAVE_EVERY = 5;
 
 /**
@@ -65,6 +74,8 @@ export function createRain(o) {
     score: 0,
     combo: 0,
     maxCombo: 0,
+    words: 0, // words (drops of more than a key) cleared in a row without a wrong key or a drop landing
+    maxWords: 0,
     hits: 0,
     misses: 0,
     cleared: 0,
@@ -146,6 +157,7 @@ export function step(s, dt) {
   if (landed) {
     s.lost++;
     s.combo = 0;
+    s.words = 0;
     const expected = landed.text[landed.typed];
     key(s, expected).misses++;
     if (s.zen) {
@@ -204,6 +216,12 @@ function clear(s, drop, events) {
   }
   s.score += gained;
   events.push({ type: "clear", drop, gained });
+  if (s.kind !== "keys") {
+    s.words++;
+    if (s.words > s.maxWords) s.maxWords = s.words;
+    const tier = streakTier(s.words);
+    if (tier) events.push({ type: "streak", words: s.words, tier });
+  }
   if (s.zen) return;
   s.progress += drop.text.length;
   while (s.progress >= levelNeed(s)) {
@@ -236,6 +254,7 @@ function hit(s, drop, expected, events) {
 function miss(s, expected, typed, events) {
   s.misses++;
   s.combo = 0;
+  s.words = 0;
   if (expected) key(s, expected).misses++;
   if (!s.zen) {
     s.score = Math.max(0, s.score - MISS_COST);
@@ -291,6 +310,7 @@ export function summary(s, meta) {
     level: s.level,
     chars: s.hits,
     maxCombo: s.maxCombo,
+    maxWords: s.maxWords,
     at: meta.at,
     keys,
   };

@@ -85,3 +85,25 @@ test("the summary has the shape the history and the API share", () => {
   assert.deepEqual(run.keys["\u2423"].slice(0, 2), [1, 0]);
   assert.ok(Object.keys(run.keys).every((k) => k.length <= 2));
 });
+
+test("words typed without a wrong key are a streak; a corrected word breaks it", () => {
+  const s = createSprint({ text: "aa bb cc dd ee ff gg hh", durationMs: 60000 });
+  const events = [];
+  for (const ch of "aa bb cc dd ") events.push(...sprintType(s, ch));
+  assert.equal(s.words, 4);
+  assert.ok(!events.some((e) => e.type === "streak"));
+  typeAll(s, "ee");
+  assert.deepEqual(sprintType(s, " ").at(-1), { type: "streak", words: 5, tier: 1 });
+  // a wrong key ends it at once, and the word it was in does not count even when it is put right
+  typeAll(s, "fx");
+  assert.deepEqual([s.words, s.maxWords], [0, 5]);
+  typeAll(s, "\bf ");
+  assert.equal(s.words, 0);
+  typeAll(s, "gg ");
+  assert.equal(s.words, 1);
+  assert.equal(sprintSummary(s, { mode: "sprint", variant: "en:60", layout: "qwerty", at: 1 }).maxWords, 5);
+  // the end of a line ends a word too, and the indentation after it is no word
+  const c = createSprint({ text: "if x:\n  y\nz", durationMs: 60000 });
+  typeAll(c, "if x:\ny\n");
+  assert.equal(c.words, 3);
+});

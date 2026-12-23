@@ -1082,7 +1082,240 @@ th.num {
     display: none;
   }
 }
+
+/* "BAZINGA!": a streak of flawless words, shouted over the board in keycaps. Bigger and wilder by its tier. */
+#shout {
+  position: absolute;
+  inset: 12% 0 auto;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  pointer-events: none;
+  text-align: center;
+  --t: 1;
+}
+#shout[data-tier="2"] { --t: 1.12; }
+#shout[data-tier="3"] { --t: 1.24; }
+#shout[data-tier="4"] { --t: 1.36; }
+#shout[data-tier="5"] { --t: 1.48; }
+#shout[data-tier="6"] { --t: 1.6; }
+#shout[data-tier="7"] { --t: 1.75; }
+#shout p {
+  margin: 0;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 12px var(--bg);
+}
+#shout-pre {
+  color: var(--gold);
+  font-size: calc(1.125rem * var(--t));
+}
+#shout-sub {
+  color: var(--text);
+  font-size: 0.8125rem;
+}
+#shout-word {
+  font-size: min(calc(2rem * var(--t)), 6.4vw);
+  filter: drop-shadow(0 0 1.25rem color-mix(in srgb, var(--gold) 55%, transparent));
+}
+#shout.go {
+  animation: shout 1.7s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+#shout.go #shout-word i {
+  animation: shout-key 0.5s cubic-bezier(0.3, 1.7, 0.5, 1) both;
+  animation-delay: calc(var(--i) * 45ms);
+}
+#shout.go #shout-pre {
+  animation: shout-pre 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+#shout.go #shout-sub {
+  animation: lb-rise 0.35s ease-out 0.4s both;
+}
+@keyframes shout {
+  0% {
+    opacity: 0;
+    transform: scale(0.3) rotate(-10deg);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1.18) rotate(3deg);
+  }
+  20% {
+    transform: scale(0.96) rotate(-1.5deg);
+  }
+  28%,
+  78% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-3rem) scale(1.25);
+  }
+}
+@keyframes shout-key {
+  0% {
+    opacity: 0;
+    transform: translateY(-2.5em) rotate(-25deg) scale(1.6);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(0.18em) rotate(4deg) scaleY(0.85);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes shout-pre {
+  from {
+    opacity: 0;
+    transform: scale(2.4);
+    letter-spacing: 0.6em;
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Numbers in the bar over the board jump when they grow. */
+.hud b.bump {
+  animation: bump 0.32s cubic-bezier(0.3, 1.8, 0.5, 1);
+}
+@keyframes bump {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.55) rotate(-4deg);
+    color: var(--gold);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+/* Screens other than the board come in, and what is on them follows: the title lands, the tiles pop up one by one. */
+.screen:not(#play):not([hidden]) {
+  animation: screen-in 0.3s ease-out;
+}
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+#results:not([hidden]) > h2,
+#top:not([hidden]) > h2 {
+  animation: title-in 0.5s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+  transform-origin: left center;
+}
+@keyframes title-in {
+  from {
+    opacity: 0;
+    transform: scale(1.6) rotate(-3deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+#results:not([hidden]) .tile {
+  animation: tile-in 0.4s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+#results:not([hidden]) .tile:nth-child(1) { animation-delay: 0.1s; }
+#results:not([hidden]) .tile:nth-child(2) { animation-delay: 0.17s; }
+#results:not([hidden]) .tile:nth-child(3) { animation-delay: 0.24s; }
+#results:not([hidden]) .tile:nth-child(4) { animation-delay: 0.31s; }
+#results:not([hidden]) .tile:nth-child(5) { animation-delay: 0.38s; }
+#results:not([hidden]) .tile:nth-child(6) { animation-delay: 0.45s; }
+#results:not([hidden]) .tile:nth-child(7) { animation-delay: 0.52s; }
+#results:not([hidden]) .tile:nth-child(n + 8) { animation-delay: 0.59s; }
+@keyframes tile-in {
+  from {
+    opacity: 0;
+    transform: translateY(1.25rem) scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* A new personal best is stamped on, and keeps glowing. */
+#res-best:not([hidden]) {
+  animation:
+    stamp 0.55s cubic-bezier(0.3, 1.6, 0.5, 1) 0.35s both,
+    glow 1.8s ease-in-out 1s infinite;
+}
+@keyframes stamp {
+  from {
+    opacity: 0;
+    transform: scale(3) rotate(-14deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 color-mix(in srgb, var(--gold) 0%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 1.5rem color-mix(in srgb, var(--gold) 70%, transparent);
+  }
+}
+/* The button that keeps a place on the list breathes, so it is seen. */
+#res-board-cta:not([hidden]) {
+  animation:
+    lb-rise 0.4s ease-out both,
+    breathe 1.6s ease-in-out 1.6s infinite;
+}
+@keyframes breathe {
+  0%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: scale(1.045);
+  }
+}
+/* The modes on the menu come up one after the other, and a message drops in from above. */
+#home:not([hidden]) .mode {
+  animation: tile-in 0.35s cubic-bezier(0.3, 1.4, 0.5, 1) backwards;
+  animation-delay: calc(var(--n, 0) * 40ms);
+}
+#toast:not([hidden]) {
+  animation: toast-in 0.3s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -1.5rem) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  #shout,
+  #shout *,
+  .hud b.bump,
+  .screen,
+  .screen *,
+  #toast {
+    animation: none !important;
+  }
   .lb.smash,
   .lb.smash *,
   .lb.smash ~ *,

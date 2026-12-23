@@ -198,6 +198,16 @@ export function createRenderer(canvas) {
         for (const d of e.swept) smash(d, theme.danger);
         shake = reduced ? 0 : 0.45;
         flash = -0.4;
+      } else if (e.type === "streak") {
+        // A streak of flawless words: gold light, and confetti in the colours of the fingers over the whole board.
+        flash = Math.max(flash, Math.min(0.3, 0.1 + 0.03 * e.tier));
+        if (!reduced) {
+          for (let k = 0; k < 40 + 12 * e.tier; k++) {
+            const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.6;
+            const v = 200 + Math.random() * 420;
+            particles.push({ spark: theme.fingers[k % theme.fingers.length], x: left + Math.random() * boardW, y: top + (ground - top) * (0.3 + Math.random() * 0.15), vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: 0.6 + Math.random() * 0.6, r: 3 + Math.random() * 4 });
+          }
+        }
       } else if (e.type === "level") banner = { text: `LEVEL ${e.level}`, sub: banner?.sub && banner.age < 0.2 ? banner.sub : "", age: 0 };
       else if (e.type === "wave") banner = { text: banner && banner.age < 0.2 ? banner.text : "", sub: "WAVE!", age: 0 };
     }

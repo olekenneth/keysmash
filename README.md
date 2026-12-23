@@ -32,6 +32,8 @@ The first version was written by hand and [shown on Hacker News](https://news.yc
 - **Daily**: the same 60 seconds for everyone, new every day.
 - **Practice**: any falling mode without lives and without speeding up.
 
+Type five words in a row without a single wrong key and the game shouts **Bazinga!** over the board; it gets louder at 10, 20, 30, 50, 75 and 100.
+
 Everything that falls is a keycap in the colour of the finger that types it, and a keyboard under the board lights up the next key (both can be turned off). Also: a mute button and a volume control, four themes (`?theme=matrix` still works), English and Norwegian, statistics and personal bests kept in your browser, and top lists: every result is shown against the top of its list, and an account with a nickname puts you on it.
 
 Fonts: [Space Grotesk](https://github.com/floriankarsten/space-grotesk) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), both under the SIL Open Font License.

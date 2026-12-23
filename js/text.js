@@ -21,7 +21,7 @@ export function rainText(s, rows = 16) {
     });
   }
   const lines = [
-    `score ${s.score}  level ${s.level}  lives ${s.zen ? "-" : s.lives}  streak ${s.combo} (x${multiplier(s.combo)})  ${wpm(s).toFixed(1)} wpm  ${pct(accuracy(s))}  ${(s.time / 1000).toFixed(1)} s${s.over ? "  GAME OVER" : ""}`,
+    `score ${s.score}  level ${s.level}  lives ${s.zen ? "-" : s.lives}  streak ${s.combo} (x${multiplier(s.combo)})${s.kind === "keys" ? "" : `  words ${s.words}`}  ${wpm(s).toFixed(1)} wpm  ${pct(accuracy(s))}  ${(s.time / 1000).toFixed(1)} s${s.over ? "  GAME OVER" : ""}`,
     `+${"-".repeat(s.cols)}+`,
     ...grid.map((r) => `|${r.join("")}|`),
     `+${"=".repeat(s.cols)}+`,
@@ -48,7 +48,7 @@ export function sprintText(s, around = 60) {
     .map(show)
     .join("");
   return [
-    `${sprintWpm(s).toFixed(1)} wpm  ${pct(sprintAccuracy(s))}  ${left.toFixed(1)} s left  ${s.started ? "" : "(the clock starts with the first key)"}${s.over ? "  FINISHED" : ""}`,
+    `${sprintWpm(s).toFixed(1)} wpm  ${pct(sprintAccuracy(s))}  words ${s.words}  ${left.toFixed(1)} s left  ${s.started ? "" : "(the clock starts with the first key)"}${s.over ? "  FINISHED" : ""}`,
     `${before}${next}${after}`,
     `next: ${s.pos < s.chars.length ? JSON.stringify(s.chars[s.pos] === "\n" ? "Enter" : s.chars[s.pos]) : "nothing"}`,
   ].join("\n");

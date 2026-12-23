@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRain, step, type, release, lowest, rng, multiplier, wpm, accuracy, summary, fallSpeed, spawnInterval, START_LIVES } from "../js/engine.js";
+import { createRain, step, type, release, lowest, rng, multiplier, wpm, accuracy, summary, fallSpeed, spawnInterval, START_LIVES, streakTier } from "../js/engine.js";
 import { keysSource, wordsSource, codeSource } from "../js/content.js";
 import { WORDS } from "../js/data/words.js";
 import { CODE } from "../js/data/code.js";
@@ -176,4 +176,37 @@ test("levels rise with what is cleared, and every fifth brings a wave", () => {
   }
   assert.ok(waved);
   assert.equal(t.level, 5);
+});
+
+test("words cleared in a row without a wrong key are a streak, shouted about at 5, 10, 20, ...", () => {
+  assert.deepEqual([4, 5, 6, 10, 20, 30, 50, 75, 100, 149, 150, 200].map(streakTier), [0, 1, 0, 2, 3, 4, 5, 6, 7, 0, 8, 8]);
+  const s = game(fixed("ab"), { zen: true });
+  const word = () => {
+    until(s, (x) => x.drops.length > 0);
+    return [...type(s, "a"), ...type(s, "b")];
+  };
+  let events = [];
+  for (let i = 0; i < 4; i++) events.push(...word());
+  assert.equal(s.words, 4);
+  assert.ok(!events.some((e) => e.type === "streak"));
+  assert.deepEqual(word().at(-1), { type: "streak", words: 5, tier: 1 });
+  for (let i = 0; i < 4; i++) assert.ok(!word().some((e) => e.type === "streak"));
+  assert.deepEqual(word().at(-1), { type: "streak", words: 10, tier: 2 });
+  // one wrong key and it starts again; the longest one is remembered
+  until(s, (x) => x.drops.length > 0);
+  type(s, "x");
+  assert.deepEqual([s.words, s.maxWords], [0, 10]);
+  word();
+  assert.deepEqual([s.words, s.maxWords], [1, 10]);
+  assert.equal(summary(s, { mode: "words", variant: "en", layout: "qwerty", at: 1 }).maxWords, 10);
+  // so does a word that lands
+  until(s, () => false, 60000);
+  assert.equal(s.words, 0);
+  // single keys are no words: their streak is the streak of keys
+  const k = game(fixed("a"), { kind: "keys", zen: true });
+  for (let i = 0; i < 6; i++) {
+    until(k, (x) => x.drops.length > 0);
+    assert.ok(!type(k, "a").some((e) => e.type === "streak"));
+  }
+  assert.deepEqual([k.words, k.combo], [0, 6]);
 });

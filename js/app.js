@@ -151,7 +151,7 @@ function renderHome() {
       const b = best[m.id];
       const record = b ? `<small>★ ${Math.round(b.wpm)} ${esc(t("hud.wpm"))}${b.level ? ` · ${esc(t("hud.level")).toLowerCase()} ${b.level}` : ""}</small>` : "";
       const extra = record + (m.id === "daily" && daily?.done ? `<em>✓ ${esc(t("daily.done"))}</em>` : m.plus && !hasPlus() ? `<em>Plus</em>` : "");
-      return `<button type="button" class="mode${m.plus ? " plus" : ""}" data-mode="${m.id}" style="--c:var(--f${i % 8})"><kbd>${i + 1}</kbd><strong>${esc(t(`mode.${m.id}`))}</strong><span>${esc(t(`mode.${m.id}.d`))}</span>${extra}</button>`;
+      return `<button type="button" class="mode${m.plus ? " plus" : ""}" data-mode="${m.id}" style="--c:var(--f${i % 8});--n:${i}"><kbd>${i + 1}</kbd><strong>${esc(t(`mode.${m.id}`))}</strong><span>${esc(t(`mode.${m.id}.d`))}</span>${extra}</button>`;
     })
     .join("");
   $("streak").hidden = !(daily?.streak > 0);
@@ -274,6 +274,8 @@ function begin(modeId, o = {}) {
   game.opts = o;
   game.meta = built.meta;
   game.last = null;
+  lastShout = null;
+  $("shout").hidden = true;
   store.setFlag("lastMode", modeId === "pack" ? "keys" : modeId);
   track("start", { mode: modeId, zen: !!built.rain?.zen });
   show("play");
@@ -373,9 +375,36 @@ function sound(events) {
   }
 }
 
+let shoutTimer = 0;
+let lastShout = null; // { words, tier, text }: the latest streak of flawless words that was shouted about
+
+/** "BAZINGA!" over the board, in keycaps: louder the longer the streak of flawless words is. */
+function shout(e) {
+  const tier = Math.min(7, e.tier);
+  const pre = t(`shout.${tier}`);
+  const word = t("shout.word");
+  lastShout = { words: e.words, tier: e.tier, text: `${pre} ${word}` };
+  $("shout-pre").textContent = pre;
+  $("shout-word").innerHTML = [...word.toUpperCase()].map((c, i) => `<i style="--i:${i}">${esc(c)}</i>`).join("");
+  $("shout-sub").textContent = t("shout.words", { n: e.words });
+  const box = $("shout");
+  box.dataset.tier = String(tier);
+  box.hidden = false;
+  // Again from the start, also when the last one is still on the screen.
+  box.classList.remove("go");
+  void box.offsetWidth;
+  box.classList.add("go");
+  // It leaves by the clock on the wall, whether or not anything moved (reduced motion shows it standing still).
+  clearTimeout(shoutTimer);
+  shoutTimer = setTimeout(() => (box.hidden = true), 1750);
+  if (tier >= 3) audio.record();
+  else audio.bomb();
+}
+
 function handle(events) {
   if (events.length === 0) return;
   sound(events);
+  for (const e of events) if (e.type === "streak") shout(e);
   if (game.rain) renderer.react(events);
   if (events.some((e) => e.type === "over")) finish();
 }
@@ -413,20 +442,33 @@ function press(key) {
 
 let hudEls = {};
 function buildHud() {
-  const fields = game.rain ? ["score", "level", ...(game.rain.zen ? [] : ["lives"]), "streak", "wpm", "acc"] : ["time", "wpm", "acc", "streak"];
+  const fields = game.rain ? ["score", "level", ...(game.rain.zen ? [] : ["lives"]), "streak", ...(game.rain.kind === "keys" ? [] : ["words"]), "wpm", "acc"] : ["time", "wpm", "acc", "streak", "words"];
   $("hud").innerHTML = fields.map((f) => `<span class="${f}">${esc(t(`hud.${f}`))}<b id="hud-${f}"></b></span>`).join("");
   hudEls = Object.fromEntries(fields.map((f) => [f, $(`hud-${f}`)]));
   $("progress").hidden = !game.rain || game.rain.zen;
 }
 
 function hud() {
-  const set = (k, v) => {
-    if (hudEls[k] && hudEls[k].textContent !== v) hudEls[k].textContent = v;
+  const set = (k, v, pop = false) => {
+    const el = hudEls[k];
+    if (!el || el.textContent === v) return;
+    el.textContent = v;
+    if (pop && v !== "0") {
+      // A number that just grew jumps.
+      el.classList.remove("bump");
+      void el.offsetWidth;
+      el.classList.add("bump");
+    }
   };
+  const s0 = game.rain ?? game.sprint;
+  if (s0) {
+    set("words", String(s0.words), true);
+    hudEls.words?.parentElement.classList.toggle("hot", s0.words >= 5);
+  }
   if (game.rain) {
     const s = game.rain;
     set("score", String(s.score));
-    set("level", String(s.level));
+    set("level", String(s.level), true);
     set("lives", "♥".repeat(Math.max(0, s.lives)) + "♡".repeat(Math.max(0, START_LIVES - s.lives)));
     set("streak", `${s.combo} ×${multiplier(s.combo)}`);
     hudEls.streak?.parentElement.classList.toggle("hot", s.combo >= 10);
@@ -553,8 +595,10 @@ function showResults() {
   ];
   if (game.rain && !game.rain.zen) list.push([t("hud.level"), String(run.level)]);
   if (run.rawWpm !== undefined) list.push([t("res.raw"), String(Math.round(run.rawWpm))]);
+  if (run.maxWords !== undefined && game.rain?.kind !== "keys") list.push([t("res.words"), String(run.maxWords)]);
   list.push([t("res.combo"), String(run.maxCombo)], [t("res.chars"), String(run.chars)], [t("hud.time"), clock(run.durationMs)]);
   tiles($("res-tiles"), list);
+  countUp($("res-tiles").querySelector("b"), run.score);
   $("res-prev").textContent = previous && !record ? t("res.prev", { score: previous.score, wpm: Math.round(previous.wpm) }) : "";
   const totals = asTotals(run.keys);
   const weak = weakKeys(totals, 6, 2);
@@ -593,6 +637,19 @@ function paintBoard(fresh) {
   if (ready && fresh && !TEST && b.rows.some((r) => r.me) && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     setTimeout(() => game.last?.board === b && game.screen === "results" && audio.bomb(), b.rows.length * 90 + 520);
   }
+}
+
+/** The score runs up to what it is, for the eye; a program reading the page (test mode) gets the number at once. */
+function countUp(el, to) {
+  if (!el || TEST || to <= 0 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const start = performance.now();
+  const tick = (now) => {
+    const k = Math.min(1, (now - start) / 700);
+    el.textContent = String(Math.round(to * (1 - (1 - k) ** 3)));
+    if (k < 1 && el.isConnected) requestAnimationFrame(tick);
+  };
+  el.textContent = "0";
+  requestAnimationFrame(tick);
 }
 
 function shareText() {
@@ -1204,7 +1261,7 @@ function frame(now) {
 // ---------------------------------------------------------------- for programs and language models
 
 function snapshot() {
-  const base = { screen: game.screen, phase: game.phase, mode: game.mode, variant: game.meta?.variant ?? null, seed: game.meta?.seed ?? null, test: TEST };
+  const base = { screen: game.screen, phase: game.phase, mode: game.mode, variant: game.meta?.variant ?? null, seed: game.meta?.seed ?? null, test: TEST, shout: lastShout };
   if (game.screen === "play" && game.rain) {
     const s = game.rain;
     const low = lowest(s);
@@ -1216,6 +1273,8 @@ function snapshot() {
       level: s.level,
       lives: s.zen ? null : s.lives,
       streak: s.combo,
+      words: s.words,
+      maxWords: s.maxWords,
       wpm: Math.round(wpm(s) * 10) / 10,
       accuracy: Math.round(accuracy(s) * 1000) / 1000,
       hits: s.hits,
@@ -1236,6 +1295,8 @@ function snapshot() {
       accuracy: Math.round(sprintAccuracy(s) * 1000) / 1000,
       hits: s.hits,
       misses: s.misses,
+      words: s.words,
+      maxWords: s.maxWords,
       pos: s.pos,
       next: s.chars[s.pos] ?? null,
       upcoming: s.chars.slice(s.pos, s.pos + 80).join(""),
