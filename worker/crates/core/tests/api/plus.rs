@@ -36,6 +36,8 @@ fn checkout_needs_a_login_and_sends_stripe_the_right_form() {
         ("mode", "payment"),
         ("line_items[0][price]", "price_1"),
         ("line_items[0][quantity]", "1"),
+        // 25 % VAT inside the price: its id comes from the price's metadata
+        ("line_items[0][tax_rates][0]", "txr_1"),
         ("allow_promotion_codes", "true"),
         ("client_reference_id", id.as_str()),
         ("metadata[user_id]", id.as_str()),

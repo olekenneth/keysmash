@@ -68,17 +68,23 @@ async fn call(
     Ok(data)
 }
 
-async fn price_id(env: &StripeEnv<'_>, http: &impl Http) -> Result<String, Error> {
+/// The price, and the tax rate that goes on it (25 % VAT, inside the price, so the receipt shows the VAT). The id of
+/// the tax rate is in the price's metadata (scripts/stripe-setup.mjs puts it there), so test and live mode each
+/// have their own without any configuration here.
+async fn price(env: &StripeEnv<'_>, http: &impl Http) -> Result<(String, Option<String>), Error> {
     let r = call(env, http, "GET", "/prices", &[("lookup_keys[]", env.price_lookup), ("active", "true"), ("limit", "1")], None).await?;
-    r.pointer("/data/0/id")
+    let id = r
+        .pointer("/data/0/id")
         .and_then(Value::as_str)
         .map(str::to_string)
-        .ok_or_else(|| Error::Stripe("the price is not set up at Stripe (scripts/stripe-setup.mjs)".into()))
+        .ok_or_else(|| Error::Stripe("the price is not set up at Stripe (scripts/stripe-setup.mjs)".into()))?;
+    let tax = r.pointer("/data/0/metadata/tax_rate").and_then(Value::as_str).filter(|t| t.starts_with("txr_")).map(str::to_string);
+    Ok((id, tax))
 }
 
 /// The form of a Checkout Session for one Keysmash Plus. The user id rides along, so the webhook knows whose it is.
-pub fn checkout_form(price: &str, user_id: &str, site: &str) -> Vec<(String, String)> {
-    [
+pub fn checkout_form(price: &str, tax_rate: Option<&str>, user_id: &str, site: &str) -> Vec<(String, String)> {
+    let mut fields: Vec<(String, String)> = [
         ("mode", "payment"),
         ("line_items[0][price]", price),
         ("line_items[0][quantity]", "1"),
@@ -94,7 +100,11 @@ pub fn checkout_form(price: &str, user_id: &str, site: &str) -> Vec<(String, Str
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect()
+    .collect();
+    if let Some(tax) = tax_rate {
+        fields.push(("line_items[0][tax_rates][0]".into(), tax.to_string()));
+    }
+    fields
 }
 
 /// How long two requests for a Checkout page from one user count as the same click.
@@ -102,8 +112,8 @@ const CLICK_MS: i64 = 10 * 60_000;
 
 /// A Checkout page for the user. A second request within ten minutes gets the same session back from Stripe.
 pub async fn checkout(env: &StripeEnv<'_>, http: &impl Http, user_id: &str, site: &str, now: i64) -> Result<String, Error> {
-    let price = price_id(env, http).await?;
-    let fields = checkout_form(&price, user_id, site);
+    let (price, tax) = price(env, http).await?;
+    let fields = checkout_form(&price, tax.as_deref(), user_id, site);
     let fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let key = sha256_hex(&format!("keysmash-checkout:{user_id}:{price}:{site}:{}", now.div_euclid(CLICK_MS)));
     let r = call(env, http, "POST", "/checkout/sessions", &fields, Some(&key)).await?;

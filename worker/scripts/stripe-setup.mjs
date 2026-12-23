@@ -4,7 +4,8 @@
 //
 //   node scripts/stripe-setup.mjs --key-file <file with the secret key> --out <env file to write> [--api https://keysmash.no]
 //
-// It makes: the product "Keysmash Plus", the price (49 NOK once, tax included, lookup key keysmash_plus_lifetime) and
+// It makes: the product "Keysmash Plus", the price (49 NOK once, tax included, lookup key keysmash_plus_lifetime), a
+// tax rate (25 % VAT, included; its id is noted on the price) and
 // the webhook endpoint of the Worker (<api>/stripe/webhook). It writes STRIPE_WEBHOOK_SECRET to --out (mode 600) and
 // prints no secret. The Stripe account has other products: nothing that is not marked as ours is touched.
 import fs from "node:fs";
@@ -88,6 +89,18 @@ if (!price) {
   ]);
   console.log(`price: made ${price.id}`);
 } else console.log(`price: have ${price.id}`);
+
+// The tax rate: 25 % Norwegian VAT, inside the price, so the receipt shows it. The Worker finds it through the
+// price's metadata, so nothing has to be configured there.
+let tax = (await all("/tax_rates")).find((t) => t.active && t.inclusive && t.percentage === 25 && t.metadata?.product === PRODUCT);
+if (!tax) {
+  tax = await stripe("POST", "/tax_rates", [["display_name", "MVA"], ["description", "Norwegian VAT 25 %"], ["percentage", "25"], ["inclusive", "true"], ["country", "NO"], ["metadata[product]", PRODUCT]]);
+  console.log(`tax rate: made ${tax.id}`);
+} else console.log(`tax rate: have ${tax.id}`);
+if (price.metadata?.tax_rate !== tax.id) {
+  await stripe("POST", `/prices/${price.id}`, [["metadata[tax_rate]", tax.id]]);
+  console.log("price: tax rate noted on it");
+}
 
 // The webhook endpoint. Its secret is shown only when it is made, so one whose secret we do not have is made anew.
 const url = `${API}/stripe/webhook`;

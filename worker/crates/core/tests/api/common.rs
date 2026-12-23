@@ -256,7 +256,7 @@ impl Http for Net {
             }
             let path = rest.split('?').next().unwrap();
             if path == "/prices" {
-                return reply(200, json!({ "data": [{ "id": "price_1", "active": true }] }));
+                return reply(200, json!({ "data": [{ "id": "price_1", "active": true, "metadata": { "tax_rate": "txr_1" } }] }));
             }
             if path == "/checkout/sessions" && request.method == "POST" {
                 return reply(200, json!({ "id": "cs_test_new", "url": "https://checkout.stripe.com/c/pay/x" }));
