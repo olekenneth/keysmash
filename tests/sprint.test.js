@@ -51,7 +51,8 @@ test("Enter ends a line and the indentation of the next one is filled in", () =>
   // Backspace from the start of the line goes back to the line break, over the indentation.
   typeAll(s, "\b");
   assert.equal(s.pos, 5);
-  typeAll(s, "\ny = 1\nz");
+  // Indenting by hand out of habit is not counted against you.
+  typeAll(s, "\n    y = 1\nz");
   assert.ok(s.over);
   assert.equal(s.misses, 0);
   // The space inside the line was typed; only the leading ones were filled in.

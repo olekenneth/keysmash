@@ -72,8 +72,10 @@ export function sprintType(s, key) {
   const ch = key === "Enter" ? "\n" : key;
   if ([...ch].length !== 1) return events;
   if (s.pos >= s.chars.length) return events;
-  s.started = true;
   const expected = s.chars[s.pos];
+  // The indentation is already there: a space or a tab typed out of habit at the start of a line is not a mistake.
+  if ((ch === " " || ch === "\t") && ch !== expected && s.pos > 0 && (s.state[s.pos - 1] === "auto" || s.chars[s.pos - 1] === "\n")) return events;
+  s.started = true;
   if (ch === expected) {
     s.state[s.pos] = "ok";
     s.pos++;

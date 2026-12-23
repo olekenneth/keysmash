@@ -12,12 +12,14 @@ export const DEFAULTS = {
   ui: "en", // language of the menus: "en" | "nb"
   words: "en", // language of the words: "en" | "nb"
   code: "javascript",
-  theme: "clean",
+  theme: "arcade",
   volume: 0.5,
   muted: false,
   startLevel: 1,
   sprintSeconds: 60,
   zen: false,
+  keyboard: true, // the keyboard drawn under the board
+  hints: true, // light up the next key on it
 };
 
 /** @param {Storage} [storage] another storage for the tests */

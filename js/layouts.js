@@ -57,3 +57,33 @@ export function stageAt(layoutId, level) {
   const list = stages(layoutId);
   return list[Math.min(list.length - 1, Math.floor((level - 1) / LEVELS_PER_STAGE))];
 }
+
+// Which finger types a key, as touch typing teaches it: 0-3 are the left hand from the little
+// finger to the index finger, 4-7 the right hand from the index finger to the little finger.
+const COLUMN_FINGER = [0, 1, 2, 3, 3, 4, 4, 5, 6, 7, 7, 7, 7];
+// Keys that are not letters, by where they sit on a common (ANSI) keyboard. With Shift: the same finger.
+const OTHER = {
+  0: "`~1!",
+  1: "2@",
+  2: "3#",
+  3: "4$5%",
+  4: "6^7&",
+  5: "8*,<",
+  6: "9(.>",
+  7: "0)-_=+[{]}\\|;:'\"/?",
+};
+const OTHER_FINGER = Object.fromEntries(Object.entries(OTHER).flatMap(([f, keys]) => [...keys].map((k) => [k, Number(f)])));
+
+/** The finger (0-7) for a character on a layout, or -1 when it is not known (a space, an unusual sign). */
+export function fingerOf(layoutId, ch) {
+  const layout = LAYOUTS[layoutId] ?? LAYOUTS[DEFAULT_LAYOUT];
+  const c = ch.toLowerCase();
+  for (const row of layout.rows) {
+    const i = [...row].indexOf(c);
+    if (i >= 0) return COLUMN_FINGER[Math.min(i, COLUMN_FINGER.length - 1)];
+  }
+  return OTHER_FINGER[ch] ?? -1;
+}
+
+/** The rows drawn as the on-screen keyboard: the digits and the three rows of the layout. */
+export const keyboardRows = (layoutId) => [DIGITS.join(""), ...(LAYOUTS[layoutId] ?? LAYOUTS[DEFAULT_LAYOUT]).rows];

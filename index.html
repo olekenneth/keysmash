@@ -5,18 +5,20 @@
     <title>Keysmash: a typing game</title>
     <meta name="description" content="A free typing game. Type the keys, words and code that fall before they land. It gets faster until you cannot keep up." />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#0b0c22" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta property="og:title" content="Keysmash" />
     <meta property="og:description" content="Type what falls before it lands. Keys, words and code." />
     <meta property="og:url" content="https://keysmash.no/" />
     <link rel="canonical" href="https://keysmash.no/" />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23000'/%3E%3Ctext x='16' y='23' font-family='monospace' font-size='20' font-weight='bold' text-anchor='middle' fill='%2335e06f'%3EK%3C/text%3E%3C/svg%3E" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23a8324f'/%3E%3Crect width='32' height='27' rx='6' fill='%23ff5d8f'/%3E%3Ctext x='16' y='21' font-family='monospace' font-size='20' font-weight='bold' text-anchor='middle' fill='%2314132c'%3EK%3C/text%3E%3C/svg%3E" />
+    <link rel="preload" href="fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/jetbrains-mono.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="css/style.css" />
   </head>
   <body data-screen="home">
     <header id="bar">
-      <button id="logo" type="button" data-i18n-label="btn.home">KEY<b>SMASH</b></button>
+      <button id="logo" type="button" class="caps" data-i18n-label="btn.home"><i style="--i:0">K</i><i style="--i:1">E</i><i style="--i:2">Y</i><i style="--i:3">S</i><i style="--i:4">M</i><i style="--i:5">A</i><i style="--i:6">S</i><i style="--i:7">H</i></button>
       <span id="streak" hidden></span>
       <span class="grow"></span>
       <button id="plus-btn" type="button" class="pill" hidden>Plus</button>
@@ -28,6 +30,7 @@
 
     <main>
       <section id="home" class="screen">
+        <h1 class="hero caps" aria-label="Keysmash"><i style="--i:0">K</i><i style="--i:1">E</i><i style="--i:2">Y</i><i style="--i:3">S</i><i style="--i:4">M</i><i style="--i:5">A</i><i style="--i:6">S</i><i style="--i:7">H</i></h1>
         <p class="tagline" data-i18n="tagline"></p>
         <div id="modes" class="modes"></div>
         <form id="options" class="options" autocomplete="off">
@@ -39,6 +42,8 @@
           <label><span data-i18n="opt.theme"></span><select id="opt-theme"></select></label>
           <label><span data-i18n="opt.volume"></span><input id="opt-volume" type="range" min="0" max="1" step="0.05" /></label>
           <label class="check"><input id="opt-zen" type="checkbox" /><span data-i18n="opt.zen"></span></label>
+          <label class="check"><input id="opt-keyboard" type="checkbox" /><span data-i18n="opt.keyboard"></span></label>
+          <label class="check"><input id="opt-hints" type="checkbox" /><span data-i18n="opt.hints"></span></label>
         </form>
         <details class="how" open>
           <summary data-i18n="how.title"></summary>
@@ -60,7 +65,10 @@
         <div id="progress"><i></i></div>
         <div id="stage">
           <canvas id="rain">Your browser does not support canvas</canvas>
-          <div id="sprint" hidden><div id="sprint-text"></div></div>
+          <div id="sprint" hidden>
+            <div id="sprint-text"></div>
+            <p id="sprint-hint" class="muted" data-i18n="ready.sprint"></p>
+          </div>
           <div id="overlay" hidden>
             <h2 id="overlay-title"></h2>
             <p id="overlay-text"></p>

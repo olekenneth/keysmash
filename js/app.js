@@ -15,7 +15,7 @@ import { CODE, DEFAULT_CODE } from "./data/code.js";
 import { weakKeys, heat, mergeKeys } from "./stats.js";
 import { createStore } from "./store.js";
 import { createAudio } from "./audio.js";
-import { createRenderer, THEMES } from "./render.js";
+import { createRenderer, THEMES, DEFAULT_THEME } from "./render.js";
 import { rainText, sprintText } from "./text.js";
 import { api, dailySeed, today } from "./api.js";
 import { t, setLang, getLang, translate } from "./i18n.js";
@@ -59,8 +59,9 @@ let daily = null; // { day, seed, streak?, best?, done? }
 let cloudKeys = null; // per-key totals from the account (Plus), for the current layout
 let editingPack = null;
 
-// Old links: ?theme=matrix still chooses the theme.
+// Old links: ?theme=matrix still chooses the theme. A theme that no longer exists becomes the default.
 if (params.has("theme") && THEMES[params.get("theme")]) store.set("theme", params.get("theme"));
+if (!THEMES[store.settings.theme]) store.settings.theme = DEFAULT_THEME;
 if (params.has("preview")) store.setFlag("preview", params.get("preview") !== "0");
 if (!store.flag("langChosen") && (navigator.language ?? "").toLowerCase().match(/^(nb|nn|no)\b/)) {
   store.settings.ui = "nb";
@@ -92,8 +93,10 @@ function toast(text, ms = 3500) {
 function applyTheme() {
   const theme = renderer.setTheme(store.settings.theme);
   const root = document.documentElement.style;
-  for (const k of ["bg", "fg", "dim", "bright", "accent", "danger", "gold"]) root.setProperty(`--${k}`, theme[k]);
-  root.setProperty("color-scheme", store.settings.theme === "paper" ? "light" : "dark");
+  for (const k of ["bg", "bg2", "text", "dim", "panel", "line", "accent", "danger", "gold", "ink"]) root.setProperty(`--${k}`, theme[k]);
+  theme.fingers.forEach((c, i) => root.setProperty(`--f${i}`, c));
+  theme.glow.forEach((c, i) => root.setProperty(`--glow${i}`, c));
+  root.setProperty("color-scheme", theme.dark ? "dark" : "light");
   document.querySelector('meta[name="theme-color"]').content = theme.bg;
 }
 
@@ -132,7 +135,7 @@ function renderHome() {
       const b = best[m.id];
       const record = b ? `<small>★ ${Math.round(b.wpm)} ${esc(t("hud.wpm"))}${b.level ? ` · ${esc(t("hud.level")).toLowerCase()} ${b.level}` : ""}</small>` : "";
       const extra = record + (m.id === "daily" && daily?.done ? `<em>✓ ${esc(t("daily.done"))}</em>` : m.plus && !hasPlus() ? `<em>Plus</em>` : "");
-      return `<button type="button" class="mode${m.plus ? " plus" : ""}" data-mode="${m.id}"><kbd>${i + 1}</kbd><strong>${esc(t(`mode.${m.id}`))}</strong><span>${esc(t(`mode.${m.id}.d`))}</span>${extra}</button>`;
+      return `<button type="button" class="mode${m.plus ? " plus" : ""}" data-mode="${m.id}" style="--c:var(--f${i % 8})"><kbd>${i + 1}</kbd><strong>${esc(t(`mode.${m.id}`))}</strong><span>${esc(t(`mode.${m.id}.d`))}</span>${extra}</button>`;
     })
     .join("");
   $("streak").hidden = !(daily?.streak > 0);
@@ -154,6 +157,8 @@ function renderOptions() {
   options($("pack-kind"), ["words", "text", "code"].map((k) => [k, t(`packs.kind.${k}`)]), $("pack-kind").value || "text");
   $("opt-volume").value = s.volume;
   $("opt-zen").checked = s.zen;
+  $("opt-keyboard").checked = s.keyboard;
+  $("opt-hints").checked = s.hints;
 }
 
 function renderAccountBar() {
@@ -254,19 +259,19 @@ function begin(modeId, o = {}) {
   game.last = null;
   store.setFlag("lastMode", modeId === "pack" ? "keys" : modeId);
   show("play");
-  $("rain").hidden = !built.rain;
   $("sprint").hidden = !built.sprint;
   renderer.reset();
-  const cols = fit();
-  game.rain = built.rain ? createRain({ ...built.rain, cols }) : null;
+  renderer.setLayout(store.settings.layout);
+  game.rain = built.rain ? createRain({ ...built.rain, cols: 24 }) : null;
   game.sprint = built.sprint ? createSprint(built.sprint) : null;
-  buildHud();
+  buildHud(); // before the board is measured: the HUD takes its share of the height
+  const cols = fit();
+  if (game.rain) game.rain.cols = cols;
   if (game.sprint) {
     // A sprint starts with the first key, so there is nothing to wait for.
     game.phase = "running";
     $("overlay").hidden = true;
     renderSprint();
-    toast(t("ready.sprint"), 2500);
   } else {
     game.phase = "ready";
     overlay(t("ready"), t("ready.start"), false);
@@ -311,7 +316,22 @@ function quit() {
 
 function fit() {
   const stage = $("stage");
-  return renderer.resize(stage.clientWidth, stage.clientHeight);
+  // A touch device has its own keyboard on the screen already.
+  const keyboard = store.settings.keyboard && !matchMedia("(pointer: coarse)").matches;
+  const cols = renderer.resize(stage.clientWidth, stage.clientHeight, { keyboard });
+  stage.style.setProperty("--kb", `${renderer.keyboardHeight}px`);
+  return cols;
+}
+
+/** The key to light up on the keyboard: what the lowest drop (or the sprint) wants next. */
+function hint() {
+  if (!store.settings.hints || game.phase !== "running") return null;
+  if (game.rain) {
+    const d = game.rain.target !== null ? game.rain.drops.find((x) => x.id === game.rain.target) : lowest(game.rain);
+    return d ? d.text[d.typed] : null;
+  }
+  const next = game.sprint?.chars[game.sprint.pos];
+  return next && next !== "\n" ? next : null;
 }
 
 function focusKeyboard() {
@@ -366,6 +386,7 @@ function press(key) {
     if (key === "Backspace") release(game.rain);
     else if (key !== "Enter") handle(rainType(game.rain, key));
   } else {
+    if (key.length === 1) renderer.press(key);
     handle(sprintType(game.sprint, key));
     renderSprint();
   }
@@ -397,7 +418,7 @@ function hud() {
   } else if (game.sprint) {
     const s = game.sprint;
     set("time", `${Math.ceil((s.durationMs - s.time) / 1000)}`);
-    set("wpm", String(Math.round(sprintWpm(s))));
+    set("wpm", String(s.time < 2000 ? 0 : Math.round(sprintWpm(s)))); // the first keys alone would read as hundreds
     set("acc", `${Math.round(sprintAccuracy(s) * 100)}%`);
     set("streak", String(s.combo));
   }
@@ -425,6 +446,7 @@ function renderSprint() {
   flush();
   const box = $("sprint-text");
   box.innerHTML = html;
+  $("sprint-hint").hidden = s.started;
   const cur = box.querySelector(".cur");
   if (cur) {
     // Whole lines only, with the line being typed as the second one shown.
@@ -844,6 +866,8 @@ $("options").addEventListener("change", (e) => {
   else if (id === "opt-level") store.set("startLevel", Number(e.target.value));
   else if (id === "opt-seconds") store.set("sprintSeconds", Number(e.target.value));
   else if (id === "opt-zen") store.set("zen", e.target.checked);
+  else if (id === "opt-keyboard") store.set("keyboard", e.target.checked);
+  else if (id === "opt-hints") store.set("hints", e.target.checked);
   if (id === "opt-theme") applyTheme();
   if (id === "opt-layout") cloudKeys = null;
 });
@@ -875,6 +899,8 @@ const refit = () => {
   }, 100);
 };
 window.addEventListener("resize", refit);
+// The board also changes size when the HUD wraps onto a second line or the fonts arrive.
+if (globalThis.ResizeObserver) new ResizeObserver(refit).observe($("stage"));
 window.visualViewport?.addEventListener("resize", () => {
   // A touch keyboard does not always shrink the page: follow the part that can be seen.
   document.body.style.height = `${window.visualViewport.height}px`;
@@ -889,7 +915,7 @@ function frame(now) {
   lastFrame = now;
   if (game.screen === "play") {
     if (!TEST && game.phase === "running") advance(dt);
-    if (game.rain) renderer.draw(game.rain, dt);
+    renderer.draw(game.rain, dt, hint());
   }
   requestAnimationFrame(frame);
 }

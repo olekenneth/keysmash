@@ -32,7 +32,9 @@ https://github.com/olekenneth/keysmash/assets/544388/e5fd0f9e-807f-4cb7-8564-3dd
 - **Daily**: the same 60 seconds for everyone, new every day.
 - **Practice**: any falling mode without lives and without speeding up.
 
-Also: a mute button and a volume control, five themes (`?theme=matrix` still works), English and Norwegian, statistics and personal bests kept in your browser.
+Everything that falls is a keycap in the colour of the finger that types it, and a keyboard under the board lights up the next key (both can be turned off). Also: a mute button and a volume control, four themes (`?theme=matrix` still works), English and Norwegian, statistics and personal bests kept in your browser.
+
+Fonts: [Space Grotesk](https://github.com/floriankarsten/space-grotesk) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), both under the SIL Open Font License.
 
 ## Keysmash Plus
 

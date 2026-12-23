@@ -54,5 +54,6 @@ change can be verified the same way.
 - Keep the rules pure (`engine.js`, `sprint.js`, `content.js`, `stats.js`): no DOM, no `Date.now()`, no `Math.random()`.
 - Every interface string is in `js/i18n.js`, in English and Norwegian; a test checks that both have every key.
 - Old links keep working: `?theme=matrix`.
+- The look is keycaps coloured by finger (`fingerOf` in `js/layouts.js`, the themes in `js/render.js`, the same colours as CSS variables). The fonts in `fonts/` are Space Grotesk and JetBrains Mono (both SIL Open Font License).
 - Anything Plus gates must be enforced by the server; the client is open source.
 - Secrets never go in the repository.
