@@ -4,7 +4,7 @@
 // Everything that falls is a keycap, coloured by the finger that types it. A cleared drop is
 // smashed: its caps fly off. Typed caps of a word are pressed down.
 
-import { lowest } from "./engine.js";
+import { lowest, streakMeter } from "./engine.js";
 import { fingerOf, keyboardRows } from "./layouts.js";
 
 // fingers: left little finger to left index finger, then right index finger to right little finger.
@@ -189,6 +189,16 @@ export function createRenderer(canvas) {
         flash = Math.min(flash, -0.12);
       } else if (e.type === "clear") {
         smash(e.drop);
+        // On a streak every word sends sparks up from the two ends of the ground line: more of them the hotter it is.
+        const heat = Math.min(7, streakMeter(e.words ?? 0).heat);
+        if (heat > 0 && !reduced) {
+          for (let k = 0; k < 4 + 3 * heat; k++) {
+            const side = k % 2 === 0;
+            const a = -Math.PI / 2 + (side ? 1 : -1) * (0.1 + Math.random() * 0.5);
+            const v = 260 + Math.random() * (260 + 70 * heat);
+            particles.push({ spark: heat >= 6 ? theme.gold : theme.fingers[(heat + k) % theme.fingers.length], x: side ? left + Math.random() * 8 : left + boardW - Math.random() * 8, y: ground, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, life: 0.4 + Math.random() * 0.4, r: 2 + Math.random() * 3 });
+          }
+        }
         const p = place(e.drop);
         floats.push({ x: p.x + (e.drop.text.length * p.size) / 2, y: p.y, text: `+${e.gained}`, age: 0, color: e.drop.gold ? theme.gold : theme.text });
       } else if (e.type === "bomb") {

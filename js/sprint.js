@@ -98,6 +98,7 @@ export function sprintType(s, key) {
       if (s.wordLen > 0 && s.wordClean) {
         s.words++;
         if (s.words > s.maxWords) s.maxWords = s.words;
+        events.push({ type: "word", words: s.words });
         const tier = streakTier(s.words);
         if (tier) events.push({ type: "streak", words: s.words, tier });
       }

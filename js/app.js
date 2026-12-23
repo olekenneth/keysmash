@@ -312,7 +312,9 @@ function begin(modeId, o = {}) {
   game.meta = built.meta;
   game.last = null;
   lastShout = null;
+  lastWords = 0;
   $("shout").hidden = true;
+  $("stage").classList.remove("go", "beat", "broke", "held");
   store.setFlag("lastMode", modeId === "pack" ? "keys" : modeId);
   track("start", { mode: modeId, zen: !!built.rain?.zen });
   show("play");
@@ -349,6 +351,7 @@ function go() {
   if (game.phase !== "ready" && game.phase !== "paused") return;
   audio.unlock();
   game.phase = "running";
+  $("stage").classList.remove("held");
   $("overlay").hidden = true;
   focusKeyboard();
 }
@@ -356,6 +359,7 @@ function go() {
 function pause() {
   if (game.phase !== "running") return;
   game.phase = "paused";
+  $("stage").classList.add("held");
   overlay(t("paused"), t("paused.resume"), true);
 }
 
@@ -404,7 +408,11 @@ function sound(events) {
     if (e.type === "hit") {
       if (!events.some((x) => x.type === "clear")) audio.hit(combo);
     } else if (e.type === "clear") audio.clear(combo);
-    else if (e.type === "miss") audio.miss();
+    else if (e.type === "word") {
+      // Notes that climb towards the next length of the streak.
+      const m = streakMeter(e.words);
+      audio.word(Math.min(4, m.heat) + Math.round(m.fill * 8));
+    } else if (e.type === "miss") audio.miss();
     else if (e.type === "life") audio.life();
     else if (e.type === "level") audio.level();
     else if (e.type === "wave") audio.wave();
@@ -429,7 +437,7 @@ function shout(e) {
   const box = $("shout");
   box.hidden = false;
   // Again from the start, also when the last one is still on the screen.
-  for (const el of [box, $("stage")]) {
+  for (const el of [box, $("stage"), hudEls.words?.parentElement].filter(Boolean)) {
     el.classList.remove("go");
     void el.offsetWidth;
     el.classList.add("go");
@@ -441,15 +449,46 @@ function shout(e) {
   else audio.bomb();
 }
 
-/** The meter of the streak of flawless words: the bars along the edges of the board, filling towards the next length. */
+let lastWords = 0;
+let lastBeat = -1000; // by the clock on the wall: the edges never flash more than about three times a second
+
+/** Starts one of the stage's short effects again from its beginning. */
+function kick(name) {
+  const stage = $("stage");
+  stage.classList.remove(name);
+  void stage.offsetWidth;
+  stage.classList.add(name);
+}
+
+/**
+ * The streak of flawless words as light at the edges of the board: bars that fill towards the next length, lanes of
+ * light that run faster for each length passed, flames from the corners when it is hot, a beat for every word, and a
+ * red crack when it breaks. All of it at the rim: the middle, where the player reads, is left alone.
+ */
 function meter() {
   const s = game.rain ?? game.sprint;
   const on = !!s && !(game.rain && game.rain.kind === "keys");
-  const m = streakMeter(on ? s.words : 0);
+  const words = on ? s.words : 0;
+  const m = streakMeter(words);
   const stage = $("stage");
-  if (stage.dataset.heat !== String(m.heat)) stage.dataset.heat = String(m.heat);
+  const heat = String(Math.min(6, m.heat));
+  if (stage.dataset.heat !== heat) stage.dataset.heat = heat;
   const fill = (on ? m.fill : 0).toFixed(3);
   if (stage.style.getPropertyValue("--fill") !== fill) stage.style.setProperty("--fill", fill);
+  if (words > lastWords && performance.now() - lastBeat >= 350) {
+    lastBeat = performance.now();
+    kick("beat");
+  }
+  else if (words === 0 && lastWords >= 5 && game.phase === "running") {
+    kick("broke");
+    audio.broke();
+  }
+  lastWords = words;
+  const badge = $("hud-heat");
+  if (badge) {
+    const text = m.heat > 0 ? `🔥${m.heat}` : "";
+    if (badge.textContent !== text) badge.textContent = text;
+  }
   return m;
 }
 
@@ -495,7 +534,7 @@ function press(key) {
 let hudEls = {};
 function buildHud() {
   const fields = game.rain ? ["score", "level", ...(game.rain.zen ? [] : ["lives"]), "streak", ...(game.rain.kind === "keys" ? [] : ["words"]), "wpm", "acc"] : ["time", "wpm", "acc", "streak", "words"];
-  $("hud").innerHTML = fields.map((f) => `<span class="${f}">${esc(t(`hud.${f}`))}<b id="hud-${f}"></b></span>`).join("");
+  $("hud").innerHTML = fields.map((f) => `<span class="${f}">${esc(t(`hud.${f}`))}<b id="hud-${f}"></b>${f === "words" ? '<em id="hud-heat"></em>' : ""}</span>`).join("");
   hudEls = Object.fromEntries(fields.map((f) => [f, $(`hud-${f}`)]));
   $("progress").hidden = !game.rain || game.rain.zen;
 }

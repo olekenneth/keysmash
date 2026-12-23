@@ -76,6 +76,10 @@ export function createAudio() {
       tone(note(base), { dur: 0.1, gain: 0.2 });
       tone(note(base + 2), { dur: 0.16, gain: 0.2, at: 0.05 });
     },
+    /** A flawless word in a streak: one soft note, higher the further the streak has come towards its next length. */
+    word: (step = 0) => tone(note(Math.max(0, Math.min(16, step))), { type: "triangle", dur: 0.09, gain: 0.09 }),
+    /** A streak that was something is gone. */
+    broke: () => tone(220, { type: "sawtooth", dur: 0.28, gain: 0.16, slide: 0.3, cutoff: 1200 }),
     miss: () => tone(130, { type: "sine", dur: 0.14, gain: 0.3, slide: 0.55 }),
     life() {
       tone(330, { type: "sawtooth", dur: 0.35, gain: 0.22, slide: 0.35, cutoff: 900 });

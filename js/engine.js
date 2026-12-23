@@ -226,13 +226,13 @@ function clear(s, drop, events) {
     s.target = null;
   }
   s.score += gained;
-  events.push({ type: "clear", drop, gained });
   if (s.kind !== "keys") {
     s.words++;
     if (s.words > s.maxWords) s.maxWords = s.words;
-    const tier = streakTier(s.words);
-    if (tier) events.push({ type: "streak", words: s.words, tier });
   }
+  events.push({ type: "clear", drop, gained, words: s.words });
+  const tier = s.kind === "keys" ? 0 : streakTier(s.words);
+  if (tier) events.push({ type: "streak", words: s.words, tier });
   if (s.zen) return;
   s.progress += drop.text.length;
   while (s.progress >= levelNeed(s)) {

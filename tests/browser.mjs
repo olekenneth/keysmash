@@ -162,6 +162,8 @@ await check("a streak of flawless words is praised over the board, in the sprint
   });
   assert.deepEqual([s.words, s.shout, s.meter], [4, null, { heat: 0, next: 5, fill: 0.8 }]);
   assert.equal(await page.evaluate(() => document.getElementById("stage").style.getPropertyValue("--fill")), "0.800");
+  // every flawless word is a beat at the edges; nothing burns yet
+  assert.deepEqual(await page.evaluate(() => [document.getElementById("stage").classList.contains("beat"), document.getElementById("hud-heat").textContent, getComputedStyle(document.querySelector("#fx .beam")).opacity]), [true, "", "0"]);
   assert.equal(await page.locator("#shout").isVisible(), false);
   s = await ks(() => keysmash.type(" "));
   assert.deepEqual([s.words, s.shout], [5, { words: 5, tier: 1, text: "Nice!" }]);
@@ -170,6 +172,14 @@ await check("a streak of flawless words is praised over the board, in the sprint
   // the meter along the edges: full at the fifth word, then empty again and one length hotter; never in the middle of the board
   assert.deepEqual(s.meter, { heat: 1, next: 10, fill: 0 });
   assert.equal(await page.locator("#stage").getAttribute("data-heat"), "1");
+  // the lanes of light run at the edges only, and the counter has its flame
+  await page.waitForFunction(() => Number(getComputedStyle(document.querySelector("#fx .beam")).opacity) > 0.3);
+  const fx = await page.evaluate(() => {
+    const beam = document.querySelector("#fx .beam.l").getBoundingClientRect();
+    const text = document.getElementById("sprint-text").getBoundingClientRect();
+    return { heat: document.getElementById("hud-heat").textContent, lanes: Number(getComputedStyle(document.querySelector("#fx .beam")).opacity) > 0, flames: getComputedStyle(document.querySelector("#fx .flame")).opacity, beside: beam.right <= text.left + 1, go: document.getElementById("stage").classList.contains("go") };
+  });
+  assert.deepEqual(fx, { heat: "🔥1", lanes: true, flames: "0", beside: true, go: true });
   const top = await page.evaluate(() => [document.getElementById("shout").getBoundingClientRect().bottom - document.getElementById("stage").getBoundingClientRect().top, document.getElementById("sprint-text").getBoundingClientRect().top - document.getElementById("stage").getBoundingClientRect().top]);
   assert.ok(top[0] < 40 && top[0] < top[1], `the line of praise is above the text: ${top}`);
   assert.equal(await page.locator("#hud-words").innerText(), "5");
@@ -177,6 +187,7 @@ await check("a streak of flawless words is praised over the board, in the sprint
   s = await ks(() => keysmash.type("§"));
   assert.deepEqual([s.words, s.maxWords, s.meter.heat, s.meter.fill], [0, 5, 0, 0]);
   assert.equal(await page.locator("#stage").getAttribute("data-heat"), "0");
+  assert.deepEqual(await page.evaluate(() => [document.getElementById("stage").classList.contains("broke"), document.getElementById("hud-heat").textContent]), [true, ""]);
   await page.waitForFunction(() => document.getElementById("shout").hidden, null, { timeout: 4000 });
   s = await ks(() => keysmash.step(31000));
   assert.equal(s.result.maxWords, 5);

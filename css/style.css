@@ -1084,25 +1084,39 @@ th.num {
 }
 
 /* The streak of flawless words, kept at the rim of the board so that it never stands between the player and what is
-   read: a bar of light up each edge that fills towards the next length of the streak and changes colour for each
-   one passed, a flare of the edges when a length is reached, and one small line of praise at the very top. */
+   read. From the outside in: a bar up each edge that fills towards the next length of the streak; lanes of light
+   that run up beside it, faster for every length passed; a glow that deepens; flames from the bottom corners when it
+   is hot; a beat of light for every flawless word; lightning up the edges when a length is reached; and a red crack
+   when the streak breaks. `data-heat` on #stage is the number of lengths passed (0 to 6). */
+#stage {
+  --hc: var(--f4);
+  --glow: 0;
+  --lvl: 0;
+  --speed: 2s;
+  --w: min(5.5rem, 9vw);
+}
+#stage[data-heat="1"] { --hc: var(--f3); --glow: 1; --lvl: 0.3; --speed: 1.5s; }
+#stage[data-heat="2"] { --hc: var(--f2); --glow: 2; --lvl: 0.45; --speed: 1.15s; }
+#stage[data-heat="3"] { --hc: var(--f1); --glow: 3; --lvl: 0.6; --speed: 0.85s; }
+#stage[data-heat="4"] { --hc: var(--f0); --glow: 4; --lvl: 0.75; --speed: 0.65s; }
+#stage[data-heat="5"] { --hc: var(--f7); --glow: 5; --lvl: 0.9; --speed: 0.5s; }
+#stage[data-heat="6"] { --hc: var(--gold); --glow: 7; --lvl: 1; --speed: 0.38s; }
 #stage::before,
 #stage::after {
   content: "";
   position: absolute;
-  z-index: 1;
+  z-index: 2;
   bottom: 0;
-  width: 5px;
+  width: calc(5px + var(--glow) * 1px);
   height: calc(var(--fill, 0) * 100%);
-  border-radius: 5px 5px 0 0;
-  background: linear-gradient(to top, var(--hc), color-mix(in srgb, var(--hc) 55%, #fff));
-  box-shadow: 0 0 calc(0.5rem + var(--glow, 0) * 0.375rem) var(--hc);
-  opacity: 0.9;
+  border-radius: 6px 6px 0 0;
+  background: linear-gradient(to top, var(--hc), color-mix(in srgb, var(--hc) 45%, #fff));
+  box-shadow: 0 0 calc(0.5rem + var(--glow) * 0.375rem) var(--hc);
   pointer-events: none;
   transition:
     height 0.25s cubic-bezier(0.3, 1.4, 0.5, 1),
+    width 0.3s,
     background 0.3s;
-  --hc: var(--f4);
 }
 #stage::before {
   left: 0;
@@ -1110,30 +1124,209 @@ th.num {
 #stage::after {
   right: 0;
 }
-#stage[data-heat="1"]::before, #stage[data-heat="1"]::after { --hc: var(--f3); --glow: 1; }
-#stage[data-heat="2"]::before, #stage[data-heat="2"]::after { --hc: var(--f2); --glow: 2; }
-#stage[data-heat="3"]::before, #stage[data-heat="3"]::after { --hc: var(--f1); --glow: 3; }
-#stage[data-heat="4"]::before, #stage[data-heat="4"]::after { --hc: var(--f0); --glow: 4; }
-#stage[data-heat="5"]::before, #stage[data-heat="5"]::after { --hc: var(--f7); --glow: 5; }
-#stage:not([data-heat="0"]):not([data-heat="1"]):not([data-heat="2"]):not([data-heat="3"]):not([data-heat="4"]):not([data-heat="5"])::before,
-#stage:not([data-heat="0"]):not([data-heat="1"]):not([data-heat="2"]):not([data-heat="3"]):not([data-heat="4"]):not([data-heat="5"])::after {
-  --hc: var(--gold);
-  --glow: 7;
+#fx {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
 }
-/* A length is reached: light runs up both edges and fades. The middle of the board is left alone. */
+#fx i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--w);
+  opacity: 0;
+}
+#fx i.r {
+  left: auto;
+  right: 0;
+  transform: scaleX(-1);
+}
+#fx .glow {
+  background: linear-gradient(to right, color-mix(in srgb, var(--hc) 60%, transparent), transparent);
+  opacity: calc(var(--lvl) * 0.55);
+  transition: opacity 0.5s;
+}
+/* The lanes: dashes of light running up, fading towards the middle of the board. */
+#fx .beam {
+  background:
+    repeating-linear-gradient(to top, transparent 0 3.5rem, color-mix(in srgb, var(--hc) 85%, #fff) 3.5rem 4rem, transparent 4rem 9rem) 0.5rem 0 / 3px 9rem repeat-y,
+    repeating-linear-gradient(to top, transparent 0 1.5rem, var(--hc) 1.5rem 2.25rem, transparent 2.25rem 9rem) 1.75rem 0 / 2px 9rem repeat-y,
+    repeating-linear-gradient(to top, transparent 0 6rem, var(--hc) 6rem 6.5rem, transparent 6.5rem 9rem) 3rem 0 / 2px 9rem repeat-y;
+  -webkit-mask-image: linear-gradient(to right, #000, transparent);
+  mask-image: linear-gradient(to right, #000, transparent);
+  opacity: min(1, calc(var(--lvl) * 1.4));
+  /* One pattern taller than the board, and moved by that much: nothing is painted again while it runs. */
+  bottom: -9rem;
+  animation: lanes var(--speed) linear infinite;
+  transition: opacity 0.5s;
+}
+@keyframes lanes {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 0 -9rem;
+  }
+}
+/* While the game is held, so is the light. */
+#stage.held #fx i {
+  animation-play-state: paused !important;
+}
+/* The flames: from three lengths on, the bottom corners burn. */
+#fx .flame {
+  top: auto;
+  height: 55%;
+  width: calc(var(--w) * 1.6);
+  background: radial-gradient(ellipse 100% 100% at 0 100%, color-mix(in srgb, var(--hc) 90%, #fff) 0, var(--hc) 30%, transparent 70%);
+  filter: blur(6px);
+  transform-origin: 0 100%;
+}
+#stage[data-heat="3"] #fx .flame,
+#stage[data-heat="4"] #fx .flame,
+#stage[data-heat="5"] #fx .flame,
+#stage[data-heat="6"] #fx .flame {
+  opacity: calc(var(--lvl) * 0.8);
+  animation: flicker 0.9s ease-in-out infinite alternate;
+}
+#fx .flame.r {
+  transform-origin: 100% 100%;
+  animation-delay: -0.4s !important;
+}
+@keyframes flicker {
+  0% {
+    scale: 1 0.82;
+  }
+  35% {
+    scale: 1.08 1.05;
+  }
+  60% {
+    scale: 0.94 0.9;
+  }
+  100% {
+    scale: 1.04 1.12;
+  }
+}
+/* The beat: one flash of the edge for every flawless word, stronger the hotter it is. */
+#fx .pulse {
+  width: calc(var(--w) * 1.5);
+  background: linear-gradient(to right, var(--hc), transparent);
+}
+#stage.beat #fx .pulse {
+  animation: beat 0.3s ease-out;
+}
+@keyframes beat {
+  from {
+    opacity: calc(0.2 + var(--lvl) * 0.4);
+  }
+  to {
+    opacity: 0;
+  }
+}
+/* The streak broke: the edges go red, once. */
+#stage.broke #fx .pulse {
+  background: linear-gradient(to right, var(--danger), transparent);
+  animation: broke 0.6s ease-out;
+}
+/* One fade, not a flicker. */
+@keyframes broke {
+  from {
+    opacity: 0.75;
+  }
+  to {
+    opacity: 0;
+  }
+}
+/* A length is reached: lightning runs up both edges, they flare, and the counter rings. */
+#fx .bolt {
+  top: auto;
+  height: 45%;
+  width: calc(var(--w) * 0.9);
+  background: linear-gradient(to top, transparent, color-mix(in srgb, var(--gold) 70%, #fff) 70%, #fff);
+  -webkit-mask-image: linear-gradient(to right, #000 15%, transparent);
+  mask-image: linear-gradient(to right, #000 15%, transparent);
+  filter: blur(2px);
+}
+#stage.go #fx .bolt {
+  animation: bolt 0.6s cubic-bezier(0.3, 0, 0.3, 1);
+}
+@keyframes bolt {
+  0% {
+    opacity: 1;
+    translate: 0 100%;
+  }
+  100% {
+    opacity: 0.6;
+    translate: 0 -230%;
+  }
+}
 #stage.go {
   animation: flare 0.9s ease-out;
 }
 @keyframes flare {
   0% {
     box-shadow:
-      inset min(3.5rem, 7vw) 0 3rem -2.5rem var(--gold),
-      inset max(-3.5rem, -7vw) 0 3rem -2.5rem var(--gold);
+      inset min(4.5rem, 8vw) 0 3rem -2.5rem var(--gold),
+      inset max(-4.5rem, -8vw) 0 3rem -2.5rem var(--gold),
+      inset 0 -3rem 3rem -2.5rem var(--gold);
   }
   100% {
     box-shadow:
       inset 0 0 0 0 transparent,
+      inset 0 0 0 0 transparent,
       inset 0 0 0 0 transparent;
+  }
+}
+/* The counter over the board: a flame with the number of lengths passed, and a ring when one more is. */
+.hud .words {
+  position: relative;
+}
+#hud-heat {
+  position: absolute;
+  left: calc(50% + 1.5rem);
+  bottom: 0.125rem;
+  font-style: normal;
+  font-size: 0.8125rem;
+  letter-spacing: 0;
+  color: var(--gold);
+  white-space: nowrap;
+  animation: ember 0.6s ease-in-out infinite alternate;
+}
+@keyframes ember {
+  from {
+    transform: scale(1) rotate(-3deg);
+  }
+  to {
+    transform: scale(1.18) rotate(3deg);
+  }
+}
+.hud .words.go b {
+  border-radius: 999px;
+  animation: ring 0.8s ease-out;
+}
+@keyframes ring {
+  0% {
+    box-shadow: 0 0 0 0 var(--gold);
+    transform: scale(1.7);
+  }
+  100% {
+    box-shadow: 0 0 0 2.25rem transparent;
+    transform: none;
+  }
+}
+@media (max-width: 40rem) {
+  /* Next to no room beside the text on a phone: the light is narrower and dimmer there. */
+  #stage {
+    --w: 3.6vw;
+  }
+  #fx .flame {
+    width: var(--w);
+  }
+  #fx .glow,
+  #fx .beam {
+    filter: opacity(0.7);
   }
 }
 #shout {
@@ -1331,6 +1524,14 @@ th.num {
   #stage::before,
   #stage::after {
     transition: none;
+  }
+  #fx .beam,
+  #fx .flame,
+  #fx .pulse,
+  #fx .bolt,
+  #hud-heat,
+  .hud .words.go b {
+    animation: none !important;
   }
   #shout,
   #stage.go,
