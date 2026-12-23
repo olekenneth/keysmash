@@ -1183,15 +1183,14 @@ th.num {
 
 /* Numbers in the bar over the board jump when they grow. */
 .hud b.bump {
-  animation: bump 0.32s cubic-bezier(0.3, 1.8, 0.5, 1);
+  animation: bump 0.25s ease-out;
 }
 @keyframes bump {
   0% {
     transform: scale(1);
   }
   35% {
-    transform: scale(1.55) rotate(-4deg);
-    color: var(--gold);
+    transform: scale(1.22);
   }
   100% {
     transform: none;
