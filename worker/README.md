@@ -58,9 +58,9 @@ is stored. It lasts 90 days from its last use (`GET /api/me` renews the cookie o
 | `GET`, `PUT`, `DELETE /api/packs/:id` | (Plus) `{ id, name, kind, content, updatedAt }`; `{ id }`; `{ ok: true }`. Somebody else's pack is a 404 |
 | `GET /api/daily` | Everybody: `{ day, seed }`. With Plus also `{ streak, best, done, result }` |
 | `POST /api/daily` | (Plus) `{ day, score, wpm, accuracy }` → `{ streak, best, done: true }`. Today's or yesterday's UTC day; the first result of a day stands |
-| `GET /api/top?board=sprint:en:60&nick=Anna` | Everybody: `{ board, rows: [{ rank, nick, plus, score, wpm, accuracy }], total, me }`. The first 50 rows; `me` is the row of the player with that nickname (wherever they stand) or `null`. 400 `bad_board` |
-| `POST /api/top` | Anybody with a nickname: `{ key?, run }` → `{ board, best, score, rank, total }`, or `{ board: null }` for a run that has no list or cannot have been played. 409 `no_nick` |
-| `POST /api/nick` | With or without an account: `{ key?, nick }` → `{ nick }`. `nick: null` takes the nickname away and the player off every list. 400 `bad_nick`, `bad_key`; 409 `nick_taken`; 429 `rate_limited` |
+| `GET /api/top?board=sprint:en:60&nick=Anna&score=480` | Everybody: `{ board, rows: [{ rank, nick, plus, score, wpm, accuracy }], total, me, would }`. The first 50 rows; `me` is the row of the player with that nickname (wherever they stand) or `null`; `would` is the place a result of `score` would get now, or `null` without one. Nothing is stored. 400 `bad_board` |
+| `POST /api/top` | An account with a nickname (Plus is not needed): `{ run }` → `{ board, best, score, rank, total }`, or `{ board: null }` for a run that has no list or cannot have been played. 401 `login_required`; 409 `no_nick` |
+| `POST /api/nick` | Logged in: `{ nick }` → `{ nick }`. `nick: null` takes the nickname away and the account off every list. 400 `bad_nick`; 401 `login_required`; 409 `nick_taken` |
 
 Details worth knowing when writing the pages:
 
@@ -74,11 +74,9 @@ Details worth knowing when writing the pages:
   `wpm` is the average of its runs, to one decimal.
 - **A pack** is `{ name 1..60 (trimmed), kind "words"|"text"|"code", content 1..20000 UTF-16 units }`. `size` is the
   number of characters of the content.
-- **The top lists** need no account and no Plus, only a nickname: 3 to 16 letters, digits, `-` and `_`, one holder
-  per nickname whatever the case. A player is the account (when it has a nickname) or else the browser, which makes
-  a random `key` (16 to 64 of `A-Za-z0-9_-`) and sends it with every call; only its SHA-256 is stored. An account
-  that sends the key of the browser it played in before takes over that browser's nickname and results. `plus` in a
-  row is whether the player is an account with Plus now.
+- **The top lists** can be read by everybody; being on them needs an account (not Plus) and a nickname: 3 to 16
+  letters, digits, `-` and `_`, one holder per nickname whatever the case. `plus` in a row is whether the player has
+  Plus now. A visitor who is not on a list asks with `score` where their best would stand, and the page draws it in.
 - **A list** is `mode:variant` for the games everybody plays alike: `keys:<layout>`, `words:<en|nb>`, `code:<language>`,
   `sprint:<en|nb>:<15|30|60|120>`, `codesprint:<language>:<seconds>` and `daily:<YYYY-MM-DD>`. Practice (`:zen`), the
   weak keys and the player's own texts have none. A player has one row per list: the best score, and on a day's list
@@ -90,7 +88,7 @@ Details worth knowing when writing the pages:
   whose score is not speed × precision × 10, more characters than the time allows, more than 200 points a character
   in the rain. Nothing more than that is checked, and there is no moderation in the Worker: an offensive nickname is
   removed by hand (`DELETE FROM tops WHERE player = (SELECT id FROM players WHERE nick_key = '…'); DELETE FROM players
-  WHERE nick_key = '…';`). At most 300 new players without an account are let in per hour, all together.
+  WHERE nick_key = '…';`).
 - **Daily:** `seed` is FNV-1a (32 bits, offset `0x811c9dc5`, prime `0x01000193`) over the bytes of
   `keysmash-daily:YYYY-MM-DD`. `streak` is the number of consecutive days ending today or yesterday, `best` the
   longest streak ever, `result` is `{ day, score, wpm, accuracy, at }` for today or `null`.
@@ -204,7 +202,6 @@ visitors.
 ## Privacy
 
 No names, e-mail addresses or IP addresses are stored, except the nickname a player chose to be shown under on the
-top lists, which is public (and with it the best result per list). Of a browser without an account only the hash of
-its key is stored. Workers Logs are off (`[observability] enabled = false`),
+top lists, which is public (and with it the best result per list). Workers Logs are off (`[observability] enabled = false`),
 so Cloudflare keeps no line per request either. What the Worker logs itself is a failure's own text, never a request,
 a cookie or a body.

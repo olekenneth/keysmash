@@ -136,7 +136,10 @@
         <div id="top-list"></div>
         <h3 data-i18n="top.you"></h3>
         <p id="top-nick"></p>
-        <form id="nick-form" autocomplete="off">
+        <div class="row">
+          <button id="top-login" type="button" class="primary" data-i18n="top.login" hidden></button>
+        </div>
+        <form id="nick-form" autocomplete="off" hidden>
           <label><span data-i18n="top.nick"></span><input id="nick-input" minlength="3" maxlength="16" required spellcheck="false" autocapitalize="none" /></label>
           <div class="row">
             <button type="submit" class="primary" data-i18n="btn.save"></button>
@@ -146,7 +149,7 @@
         <p class="muted" data-i18n="top.help"></p>
         <p class="muted" data-i18n="top.fair"></p>
         <div class="row">
-          <button id="top-home-btn" type="button" class="primary" data-i18n="btn.home"></button>
+          <button id="top-home-btn" type="button" data-i18n="btn.home"></button>
         </div>
       </section>
 

@@ -47,11 +47,15 @@ export const api = {
   deletePack: (id) => call("DELETE", `/api/packs/${encodeURIComponent(id)}`, {}),
   daily: () => call("GET", "/api/daily"),
   saveDaily: (result) => call("POST", "/api/daily", result),
-  /** A top list: `{ board, rows: [{ rank, nick, plus, score, wpm, accuracy }], total, me }`. */
-  top: (board, nick) => call("GET", `/api/top?board=${encodeURIComponent(board)}${nick ? `&nick=${encodeURIComponent(nick)}` : ""}`),
-  /** A finished run for the lists: `{ key?, run }`. Only sent for a player who chose a nickname. */
+  /**
+   * A top list: `{ board, rows: [{ rank, nick, plus, score, wpm, accuracy }], total, me, would }`. `nick` asks where
+   * that player stands (`me`), `score` where such a result would stand (`would`). Needs no account.
+   */
+  top: (board, { nick, score } = {}) =>
+    call("GET", `/api/top?board=${encodeURIComponent(board)}${nick ? `&nick=${encodeURIComponent(nick)}` : ""}${score === undefined ? "" : `&score=${Math.round(score)}`}`),
+  /** A finished run for the lists: `{ run }`. Only sent for an account that chose a nickname. */
   saveTop: (body) => call("POST", "/api/top", body),
-  /** Chooses the nickname shown on the lists (`nick: null` takes it away): `{ key?, nick }`. */
+  /** Chooses the nickname the account is shown under on the lists (`nick: null` takes it away): `{ nick }`. */
   setNick: (body) => call("POST", "/api/nick", body),
 };
 

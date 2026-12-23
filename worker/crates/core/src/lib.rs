@@ -13,8 +13,8 @@
 //!   POST   /api/runs, GET /api/runs, GET /api/stats        finished games and statistics (Plus)
 //!   GET/POST /api/packs, GET/PUT/DELETE /api/packs/{id}    the user's own packs (Plus)
 //!   GET    /api/daily                the day's challenge (everybody); POST stores a result (Plus)
-//!   GET    /api/top?board=           a top list (everybody); POST a finished game for the lists (anybody with a nickname)
-//!   POST   /api/nick                 chooses the nickname shown on the lists, or takes it away (with or without an account)
+//!   GET    /api/top?board=           a top list (everybody); POST a finished game for the lists (an account with a nickname)
+//!   POST   /api/nick                 chooses the nickname the account is shown under on the lists, or takes it away
 //!
 //! The session is a random token in the cookie `ks_session` (HttpOnly); only its SHA-256 is stored.
 
@@ -367,17 +367,19 @@ impl<D: Db, H: Http, V: RsaVerify, R: Random> App<'_, D, H, V, R> {
 
     async fn top(&self, req: &Request) -> Result<Response> {
         if req.method == "POST" {
+            let user = self.require_user(req).await?;
             let body = read_json(req, MAX_BODY)?;
             let run = data::parse_run(body.get("run").unwrap_or(&Value::Null), self.now)?;
-            return Ok(answer(200, &top::submit(self.db, self.user(req).await?.as_ref(), &body, &run, self.now).await?));
+            return Ok(answer(200, &top::submit(self.db, &user, &run, self.now).await?));
         }
         let board = req.param("board").and_then(|b| top::parse_board(&b)).ok_or(Error::Http(400, "bad_board"))?;
-        Ok(answer(200, &top::list(self.db, &board, req.param("nick").as_deref()).await?))
+        let score = req.param("score").and_then(|s| s.parse::<i64>().ok()).filter(|s| (0..=1_000_000_000).contains(s));
+        Ok(answer(200, &top::list(self.db, &board, req.param("nick").as_deref(), score).await?))
     }
 
     async fn nick(&self, req: &Request) -> Result<Response> {
-        let body = read_json(req, MAX_BODY)?;
-        Ok(answer(200, &top::set_nick(self.db, self.user(req).await?.as_ref(), &body, self.now).await?))
+        let user = self.require_user(req).await?;
+        Ok(answer(200, &top::set_nick(self.db, &user, &read_json(req, MAX_BODY)?, self.now).await?))
     }
 
     fn origin_allowed(&self, req: &Request) -> bool {

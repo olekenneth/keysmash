@@ -1,9 +1,8 @@
--- The top lists. A player is on them only after choosing a nickname to be shown under; it is the one name stored
--- here, and it is public. A player is an account (the user's id) or a browser without one ("a_" and the SHA-256 of a
--- random key that browser made and keeps).
+-- The top lists. A player is an account that chose a nickname to be shown under; it is the one name stored here,
+-- and it is public.
 
 CREATE TABLE players (
-  id TEXT PRIMARY KEY,                       -- users.id, or a_<hash> for a browser without an account
+  id TEXT PRIMARY KEY,                       -- users.id
   nick TEXT NOT NULL,                        -- as shown
   nick_key TEXT NOT NULL UNIQUE,             -- lowercased: one holder per nickname
   created_at INTEGER NOT NULL

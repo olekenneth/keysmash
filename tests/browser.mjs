@@ -282,16 +282,17 @@ await check("an ordinary visitor never calls the API, with or without the previe
 });
 
 // A stand-in for the account server (worker/), answering as its contract says.
-async function withApi(page, { plus }) {
+async function withApi(page, { plus, loggedIn = true }) {
   const seen = [];
-  const user = { id: "u1", plus, plusSince: plus ? Date.UTC(2026, 11, 1) : null, createdAt: 1 };
+  const user = { id: "u1", plus, plusSince: plus ? Date.UTC(2026, 11, 1) : null, createdAt: 1, nick: null };
   const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
   await page.route(/\/(api|auth)\//, async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     const key = `${req.method()} ${url.pathname}`;
     seen.push({ key, body: req.postDataJSON?.() ?? null, search: url.search });
-    if (key === "GET /api/me") return json(route, { user, plus: "preview", price: { amount: 4900, currency: "nok" } });
+    if (key === "GET /api/me") return json(route, { user: loggedIn ? user : null, plus: "preview", price: { amount: 4900, currency: "nok" } });
+    if (!loggedIn && req.method() !== "GET") return json(route, { error: "login_required" }, 401);
     if (key === "GET /api/daily") return json(route, { day: new Date().toISOString().slice(0, 10), seed: 1, streak: 4, best: 9, done: false, result: null });
     if (key === "POST /api/daily") return json(route, { streak: 5, best: 9, done: true });
     if (key === "POST /api/runs") return json(route, { id: "r1" });
@@ -308,11 +309,17 @@ async function withApi(page, { plus }) {
     if (key === "POST /auth/logout") return json(route, { ok: true });
     if (key === "GET /api/top") {
       const nick = url.searchParams.get("nick");
+      const score = url.searchParams.get("score");
       const rows = [{ rank: 1, nick: "Anna", plus: true, score: 900, wpm: 95, accuracy: 0.95 }, { rank: 2, nick: "<b>Bo</b>", plus: false, score: 300, wpm: 32, accuracy: 0.94 }];
-      return json(route, { board: url.searchParams.get("board"), rows, total: nick ? 73 : 2, me: nick ? { rank: 61, nick, plus: false, score: 100, wpm: 11, accuracy: 0.9 } : null });
+      const me = nick ? { rank: 61, nick, plus: false, score: 100, wpm: 11, accuracy: 0.9 } : null;
+      return json(route, { board: url.searchParams.get("board"), rows, total: nick ? 73 : 2, me, would: score === null ? null : 1 + rows.filter((r) => r.score >= Number(score)).length });
     }
     if (key === "POST /api/top") return json(route, { board: "sprint:en:15", best: true, score: 100, rank: 61, total: 73 });
-    if (key === "POST /api/nick") return req.postDataJSON().nick === "Taken" ? json(route, { error: "nick_taken" }, 409) : json(route, { nick: req.postDataJSON().nick });
+    if (key === "POST /api/nick") {
+      if (req.postDataJSON().nick === "Taken") return json(route, { error: "nick_taken" }, 409);
+      user.nick = req.postDataJSON().nick;
+      return json(route, { nick: user.nick });
+    }
     return json(route, { error: "not_found" }, 404);
   });
   return seen;
@@ -409,9 +416,9 @@ await check("without Plus (a stand-in server): Plus modes lead to the offer, and
   await close();
 });
 
-await check("top lists (a stand-in server): nothing is sent without a nickname; with one, runs go to the lists and the list reads as text", async () => {
+await check("top lists (a stand-in server): without a login the list shows where you would stand and stores nothing; with a nickname runs go to the lists", async () => {
   const { page, ks, problems, close } = await open("?test=1");
-  const seen = await withApi(page, { plus: false });
+  let seen = await withApi(page, { plus: false, loggedIn: false });
   const sprint = () =>
     ks(() => {
       keysmash.start("sprint", { seconds: 15, words: "en" });
@@ -419,45 +426,69 @@ await check("top lists (a stand-in server): nothing is sent without a nickname; 
     });
   let s = await sprint();
   assert.equal(s.screen, "results");
+  const score = s.result.score;
+  assert.ok(score > 300 && score < 900, `a score between the two on the stand-in list: ${score}`);
   await page.waitForTimeout(200);
-  assert.deepEqual(seen, [], "no nickname, no calls");
-  assert.equal(await page.locator("#res-top").isVisible(), false);
+  assert.deepEqual(seen, [], "playing calls nothing");
 
-  // from the result to the list the run belongs on
+  // from the result to the list the run belongs on: the run is shown where it would stand, and stored nowhere
   await page.locator("#res-top-btn").click();
   await page.waitForFunction(() => keysmash.state().top?.state === "ok");
   s = await ks(() => keysmash.state());
   assert.equal(s.top.board, "sprint:en:15");
   assert.deepEqual(s.top.rows.map((r) => r.nick), ["Anna", "<b>Bo</b>"]);
-  assert.equal(s.top.nick, null);
-  assert.equal(seen.at(-1).search, "?board=sprint%3Aen%3A15");
+  assert.deepEqual([s.top.nick, s.top.would, s.top.mine.score], [null, 2, score]);
+  assert.equal(seen.at(-1).search, `?board=sprint%3Aen%3A15&score=${score}`);
   let text = await ks(() => keysmash.text());
   assert.match(text, /screen: top/);
   assert.match(text, /1 Anna Plus 900 95 95%/);
-  assert.match(text, /2 <b>Bo<\/b> 300 32 94%/, "a nickname is text, never markup");
-  assert.match(text, /You are not on the lists/);
+  assert.match(text, new RegExp(`2 You \\(not saved\\) ${score} `));
+  assert.match(text, /3 <b>Bo<\/b> 300 32 94%/, "a nickname is text, never markup, and moves down a place");
+  assert.match(text, new RegExp(`Your best here, ${score} points, would be number 2\\. Log in and choose a nickname`));
+  assert.match(text, /\[Log in to save\]/);
   assert.equal(await page.locator("#top-list b").count(), 0);
+  assert.equal(await page.locator("#top-list tr.preview").count(), 1);
+  assert.equal(await page.locator("#nick-form").isVisible(), false);
+  // a list with no run of one's own: nothing to place
+  await ks(() => keysmash.top("words:nb"));
+  await page.waitForFunction(() => keysmash.state().top?.state === "ok" && keysmash.state().top.board === "words:nb");
+  assert.equal(seen.at(-1).search, "?board=words%3Anb");
+  assert.match(await ks(() => keysmash.text()), /Play a round to see where you would stand/);
+  assert.equal(await page.locator("#top-list tr.preview").count(), 0);
+  // the login starts here and comes back here
+  await ks(() => keysmash.top("sprint:en:15"));
+  const [login] = await Promise.all([page.waitForRequest((r) => r.url().includes("/auth/login")), page.locator("#top-login").click()]);
+  assert.equal(new URL(login.url()).searchParams.get("return"), "/?login=ok&top=sprint%3Aen%3A15");
+  assert.ok(seen.every((x) => x.key === "GET /api/top" || x.key === "GET /auth/login"), JSON.stringify(seen.map((x) => x.key)));
 
-  // a name that is taken, then one that is free: the browser makes its key, and its bests follow
+  // back from the login: a name that is taken, then one that is free, and the bests of this browser follow
+  await page.unroute(/\/(api|auth)\//);
+  seen = await withApi(page, { plus: false });
+  await page.goto(`${base}/?test=1&login=ok&top=sprint%3Aen%3A15`);
+  await page.waitForFunction(() => window.keysmash && keysmash.state().top?.state === "ok");
+  s = await ks(() => keysmash.state());
+  assert.deepEqual([s.screen, s.top.board, s.top.nick], ["top", "sprint:en:15", null]);
+  assert.equal(await page.locator("#top-login").isVisible(), false);
+  assert.match(await ks(() => keysmash.text()), /would be number 2\. Choose a nickname to save/);
   await page.locator("#nick-input").fill("Taken");
   await page.locator("#nick-form button[type=submit]").click();
   await page.waitForFunction(() => document.getElementById("toast").innerText.includes("taken"));
   assert.equal((await ks(() => keysmash.state())).top.nick, null);
+  assert.ok(!seen.some((x) => x.key === "POST /api/top"));
   await page.locator("#nick-input").fill("Tester");
   await page.locator("#nick-form button[type=submit]").click();
   await page.waitForFunction(() => keysmash.state().top?.nick === "Tester" && keysmash.state().top.me);
-  const named = seen.filter((x) => x.key === "POST /api/nick").at(-1).body;
-  assert.equal(named.nick, "Tester");
-  assert.match(named.key, /^[0-9a-f]{48}$/);
+  assert.deepEqual(seen.filter((x) => x.key === "POST /api/nick").at(-1).body, { nick: "Tester" });
   const sent = seen.find((x) => x.key === "POST /api/top").body;
-  assert.equal(sent.key, named.key);
+  assert.deepEqual(Object.keys(sent), ["run"]);
   assert.deepEqual(Object.keys(sent.run).sort(), ["accuracy", "chars", "durationMs", "layout", "level", "mode", "score", "variant", "wpm"]);
-  assert.equal(`${sent.run.mode}:${sent.run.variant}`, "sprint:en:15");
+  assert.deepEqual([`${sent.run.mode}:${sent.run.variant}`, sent.run.score], ["sprint:en:15", score]);
   text = await ks(() => keysmash.text());
   assert.match(text, /You play as Tester\. You are number 61 of 73 with 100 points/);
   assert.match(text, /61 Tester 100 11 90%/);
   assert.equal(await page.locator("#top-list tr.me").count(), 1);
-  assert.match(seen.at(-1).search, /nick=Tester/);
+  assert.equal(await page.locator("#top-list tr.preview").count(), 0);
+  assert.equal(seen.at(-1).search, "?board=sprint%3Aen%3A15&nick=Tester");
 
   // the next run says where it put the player
   const before = seen.filter((x) => x.key === "POST /api/top").length;
@@ -477,14 +508,13 @@ await check("top lists (a stand-in server): nothing is sent without a nickname; 
   assert.equal(await page.locator("#res-top-btn").isVisible(), false);
   assert.equal(seen.filter((x) => x.key === "POST /api/top").length, before + 1);
 
-  // another list by its key, and off the lists again
+  // off the lists again
   await ks(() => keysmash.top("words:nb"));
   await page.waitForFunction(() => keysmash.state().top?.state === "ok");
-  assert.equal((await ks(() => keysmash.state())).top.board, "words:nb");
   page.once("dialog", (d) => d.accept());
   await page.locator("#nick-remove").click();
   await page.waitForFunction(() => keysmash.state().top?.nick === null && keysmash.state().top.state === "ok");
-  assert.deepEqual(seen.filter((x) => x.key === "POST /api/nick").at(-1).body, { key: named.key, nick: null });
+  assert.deepEqual(seen.filter((x) => x.key === "POST /api/nick").at(-1).body, { nick: null });
   assert.deepEqual(problems, []);
   await close();
 });

@@ -30,7 +30,7 @@ repeatable run. Then, from the console or `page.evaluate`:
 | `keysmash.state()` | The game as an object: screen, phase, score, lives, the drops (lowest first, with what is `left` to type), or the sprint text ahead |
 | `keysmash.text()` | The same as text: the board drawn with characters, or the visible text of a menu or result screen |
 | `keysmash.autoplay({ ms, wpm, errorRate })` | A simulated player for that much game time |
-| `keysmash.top(board)` | Opens a top list (`"sprint:en:60"`, `"words:nb"`, `"daily:2026-12-23"`; none: the day's challenge). `state().top` has `{ board, rows, total, me, nick, state }` once `state` is `"ok"` |
+| `keysmash.top(board)` | Opens a top list (`"sprint:en:60"`, `"words:nb"`, `"daily:2026-12-23"`; none: the day's challenge). `state().top` has `{ board, rows, total, me, nick, would, mine, state }` once `state` is `"ok"` (`mine` is the browser's own best there, `would` the place it would get when it is not stored) |
 | `keysmash.pause()`, `resume()`, `home()`, `results()` | As named |
 
 Every call returns the new state. A typical check:

@@ -767,6 +767,10 @@ th.num {
   color: var(--gold);
   font-weight: 700;
 }
+#top-list tr.preview td {
+  font-style: italic;
+  font-weight: 500;
+}
 #top-list td.gap {
   color: var(--dim);
   border-bottom: 0;
