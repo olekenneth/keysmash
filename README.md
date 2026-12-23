@@ -45,7 +45,7 @@ The game is free and stays free. Plus is a one-time purchase (49 NOK, no subscri
 - **My texts**: your own words, prose or code as game content
 - a streak for the daily challenge
 
-Login is with [Trygwe](https://login.trygwe.no) (a passkey; no password and no e-mail address) and payment is through Stripe. What is stored, and the terms of the purchase: [keysmash.no/terms](https://keysmash.no/terms). The server is in [`worker/`](worker/) and has its own [README](worker/README.md).
+Login is with [Trygwe](https://login.trygwe.no) (a passkey; no password and no e-mail address) and payment is through Stripe. Visits are counted with a self-hosted Umami, without cookies. What is stored, and the terms of the purchase: [keysmash.no/terms](https://keysmash.no/terms). The server is in [`worker/`](worker/) and has its own [README](worker/README.md).
 
 ## Development
 

@@ -69,6 +69,19 @@ if (!store.flag("langChosen") && (navigator.language ?? "").toLowerCase().match(
 }
 
 const hasPlus = () => !!me.user?.plus;
+
+/**
+ * Counts something that happened, for the visit statistics (Umami, loaded in index.html; absent when it is blocked).
+ * Only names and round numbers: never what was typed, and nothing about the account.
+ */
+function track(name, data) {
+  try {
+    if (!TEST) globalThis.umami?.track(name, data);
+  } catch {
+    // Statistics must never get in the way of the game.
+  }
+}
+const band = (n, step) => Math.floor(n / step) * step;
 /** Is the account side shown? While Plus is in preview, only to those who opened the site with ?preview=1. */
 const accountsShown = () => PLUS === "on" || (PLUS === "preview" && store.flag("preview"));
 
@@ -258,6 +271,7 @@ function begin(modeId, o = {}) {
   game.meta = built.meta;
   game.last = null;
   store.setFlag("lastMode", modeId === "pack" ? "keys" : modeId);
+  track("start", { mode: modeId, zen: !!built.rain?.zen });
   show("play");
   $("sprint").hidden = !built.sprint;
   renderer.reset();
@@ -466,6 +480,7 @@ function finish() {
   let previous = store.best(run);
   if (run.chars > 0) ({ record, previous } = store.addRun(run));
   game.last = { run, record, previous };
+  if (run.chars > 0) track("finish", { mode: run.mode, level: run.level, wpm: band(run.wpm, 10), accuracy: band(run.accuracy * 100, 5), seconds: band(run.durationMs / 1000, 30) });
   if (run.chars > 0 && hasPlus()) {
     const { mode, variant, layout, durationMs, score, wpm: speed, accuracy: acc, level, chars, at, keys } = run;
     api.saveRun({ mode, variant, layout, durationMs, score, wpm: speed, accuracy: acc, level, chars, at, keys }).catch(() => {});
@@ -592,6 +607,7 @@ const price = () => {
 };
 
 function showPlus() {
+  if (!hasPlus()) track("plus-view", { loggedIn: !!me.user });
   const buy = $("buy-btn");
   $("plus-state").textContent = hasPlus() ? t("plus.have") : t("plus.once");
   buy.hidden = hasPlus();
@@ -605,9 +621,13 @@ function showPlus() {
 }
 
 async function buy() {
-  if (!me.user) return api.login("/?buy=1");
+  if (!me.user) {
+    track("plus-login");
+    return api.login("/?buy=1");
+  }
   try {
     const { url } = await api.checkout();
+    track("plus-checkout");
     location.href = url;
   } catch (e) {
     toast(t(e.code === "plus_off" ? "plus.off" : e.code === "already_plus" ? "plus.have" : "plus.error"));
@@ -653,6 +673,7 @@ async function afterReturn() {
       if (r.plus) {
         me = await api.me();
         renderAccountBar();
+        track("plus-bought");
         toast(t("plus.thanks"), 6000);
         showPlus();
       } else toast(t("plus.pending"), 6000);
@@ -781,7 +802,11 @@ on("stats-btn", () => {
   showStats();
 });
 on("plus-btn", showPlus);
-on("account-btn", () => (me.user ? showPlus() : api.login("/?login=ok")));
+on("account-btn", () => {
+  if (me.user) return showPlus();
+  track("login");
+  api.login("/?login=ok");
+});
 on("buy-btn", buy);
 on("sound-btn", () => {
   store.set("muted", !store.settings.muted);

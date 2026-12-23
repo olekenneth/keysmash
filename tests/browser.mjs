@@ -39,7 +39,7 @@ async function open(query = "?test=1&seed=7", viewport = { width: 1280, height: 
   const problems = [];
   page.on("pageerror", (e) => problems.push(String(e)));
   // Cloudflare adds its own analytics beacon to a deployed copy; its failures on a preview address are not ours.
-  page.on("console", (m) => m.type() === "error" && !/Failed to load resource|cloudflareinsights/.test(m.text()) && problems.push(m.text()));
+  page.on("console", (m) => m.type() === "error" && !/Failed to load resource|cloudflareinsights|umami/.test(m.text()) && problems.push(m.text()));
   await page.goto(`${base}/${query}`);
   await page.waitForFunction(() => window.keysmash);
   const ks = (fn, arg) => page.evaluate(fn, arg);
@@ -266,7 +266,8 @@ await check("an ordinary visitor never calls the API, with or without the previe
   for (const query of ["?test=1", "?test=1&preview=1"]) {
     const { page, ks, close } = await open("?test=1");
     const calls = [];
-    page.on("request", (r) => /\/(api|auth|stripe)\//.test(new URL(r.url()).pathname) && calls.push(r.url()));
+    // Our own server only: the visit statistics go to another host.
+    page.on("request", (r) => new URL(r.url()).host === new URL(base).host && /\/(api|auth|stripe)\//.test(new URL(r.url()).pathname) && calls.push(r.url()));
     await page.goto(`${base}/${query}`);
     await page.waitForFunction(() => window.keysmash);
     await ks(() => {
