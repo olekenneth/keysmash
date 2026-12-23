@@ -91,7 +91,15 @@
         <p id="res-best" class="best" hidden></p>
         <div id="res-tiles" class="tiles"></div>
         <p id="res-prev" class="muted"></p>
-        <p id="res-top" class="best" hidden></p>
+        <div id="res-board" class="board" hidden>
+          <h3 id="res-board-title"></h3>
+          <div id="res-board-list" class="lb"></div>
+          <p id="res-board-note" class="best"></p>
+          <div class="row">
+            <button id="res-board-cta" type="button" class="pill" hidden></button>
+            <button id="res-top-btn" type="button" data-i18n="top.whole"></button>
+          </div>
+        </div>
         <h3 data-i18n="res.weak"></h3>
         <p id="res-weak"></p>
         <div id="res-keyboard" class="keyboard"></div>
@@ -100,7 +108,6 @@
         <div class="row">
           <button id="again-btn" type="button" class="primary" data-i18n="btn.again"></button>
           <button id="copy-btn" type="button" data-i18n="btn.copy"></button>
-          <button id="res-top-btn" type="button" data-i18n="btn.top" hidden></button>
           <button id="res-home-btn" type="button" data-i18n="btn.home"></button>
         </div>
         <p class="muted" data-i18n="res.again"></p>

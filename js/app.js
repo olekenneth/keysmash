@@ -19,8 +19,8 @@ import { createRenderer, THEMES, DEFAULT_THEME } from "./render.js";
 import { rainText, sprintText } from "./text.js";
 import { api, dailySeed, today } from "./api.js";
 import { t, setLang, getLang, translate } from "./i18n.js";
-import { PLUS } from "./config.js";
-import { boardKey, boardOf, nickOk } from "./top.js";
+import { PLUS, TOP_AFTER_RUN } from "./config.js";
+import { boardKey, boardOf, nickOk, place, miniList } from "./top.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -499,14 +499,18 @@ function finish() {
     }
   }
   if (game.mode === "daily" && daily) daily.done = true;
-  if (boardOf(run) && myNick()) {
+  const board = accountsShown() ? boardOf(run) : null;
+  if (board) {
+    // The run goes to its list when the player is on the lists, and the top of the list is shown with the result.
     const last = game.last;
-    sendTop(run)
-      .then((r) => {
-        last.top = r.board ? r : null;
-        if (game.last === last && game.screen === "results") paintResultTop();
-      })
-      .catch(() => {});
+    const saved = myNick() ? sendTop(run).then((r) => (r.board ? r : null), () => null) : Promise.resolve(null);
+    const list = TOP_AFTER_RUN ? topOf(board).catch(() => null) : Promise.resolve(null);
+    last.board = { board, state: "loading" };
+    Promise.all([list, saved]).then(([list, r]) => {
+      last.top = r;
+      last.board = standing(board, list, run, r);
+      if (game.last === last && game.screen === "results") paintBoard(true);
+    });
   }
   if (record && previous) audio.record();
   else audio.over();
@@ -560,16 +564,35 @@ function showResults() {
   up.hidden = !(accountsShown() && !hasPlus());
   if (!up.hidden) up.innerHTML = `${esc(t("plus.f2"))} <button type="button" class="pill" data-go="plus">Plus</button>`;
   $("copy-btn").textContent = t("btn.copy");
-  $("res-top-btn").hidden = !(accountsShown() && boardOf(run));
-  paintResultTop();
+  paintBoard(false);
   show("results");
 }
 
-/** Where the run put the player on its top list, once the server has answered. */
-function paintResultTop() {
-  const r = game.last?.top;
-  $("res-top").hidden = !r;
-  if (r) $("res-top").textContent = `▲ ${t(r.best ? "top.resBest" : "top.res", { rank: r.rank, total: r.total })}`;
+const lbRow = (r, i) =>
+  r.gap
+    ? `<p class="lb-gap" style="--i:${i}">…</p>`
+    : `<p class="lb-row${r.me ? " me" : ""}${r.preview ? " preview" : ""}" style="--i:${i}"><b>${r.rank ?? "–"}</b> <span>${esc(r.nick)}${r.plus ? ' <i class="badge">Plus</i>' : ""}</span> <strong>${r.score}</strong> <small>${Math.round(r.wpm)} ${esc(t("hud.wpm"))}</small></p>`;
+
+/** The top of the run's list on the results screen. `fresh`: it just arrived, so it comes in with a bang. */
+function paintBoard(fresh) {
+  const b = game.last?.board;
+  const box = $("res-board");
+  box.hidden = !b || b.state === "none";
+  if (box.hidden) return;
+  $("res-board-title").textContent = `${t("top.one")} · ${boardName(b.board)}`;
+  const ready = b.state === "ok";
+  box.classList.toggle("loading", !ready);
+  $("res-board-list").classList.toggle("smash", ready && fresh);
+  $("res-board-list").style.setProperty("--n", String(ready ? b.rows.length : 0));
+  $("res-board-list").innerHTML = ready ? b.rows.map(lbRow).join("") : "";
+  $("res-board-note").textContent = ready ? b.note : "";
+  const cta = $("res-board-cta");
+  cta.hidden = !ready || !b.cta;
+  if (b.cta) cta.textContent = t(b.cta === "login" ? "top.ctaLogin" : "top.ctaNick");
+  // The bang is heard when the player's row lands.
+  if (ready && fresh && !TEST && b.rows.some((r) => r.me) && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    setTimeout(() => game.last?.board === b && game.screen === "results" && audio.bomb(), b.rows.length * 90 + 520);
+  }
 }
 
 function shareText() {
@@ -626,6 +649,64 @@ async function showStats() {
 /** The nickname the account is shown under on the lists; null without an account, or before one is chosen. */
 const myNick = () => me.user?.nick ?? null;
 
+const TOP_CACHE_MS = 600000;
+const TOP_RETRY_MS = 60000;
+const topCache = new Map(); // list -> { at, rows, total }: a list is read once, not after every run
+
+/** The top of a list, from memory when it was read in the last ten minutes. No score is sent to get it. */
+async function topOf(board) {
+  const hit = topCache.get(board);
+  if (hit?.failed && Date.now() - hit.at < TOP_RETRY_MS) throw new Error("no list");
+  if (hit && !hit.failed && Date.now() - hit.at < TOP_CACHE_MS) return hit;
+  try {
+    const got = await api.top(board);
+    const list = { at: Date.now(), rows: got.rows ?? [], total: got.total ?? 0 };
+    topCache.set(board, list);
+    return list;
+  } catch (e) {
+    // A server that does not answer is not asked again after every run either: once a minute at most.
+    topCache.set(board, { at: Date.now(), failed: true });
+    throw e;
+  }
+}
+
+/**
+ * What the results screen shows of a list: a few rows with the player among them, a line about the place, and what
+ * to do to keep it. `saved` is the server's answer when the run was sent; without it the player's best run in this
+ * browser is drawn in where it would stand, stored nowhere.
+ */
+function standing(board, list, run, saved) {
+  if (!list) return { board, state: "none" };
+  const nick = myNick();
+  const complete = list.total <= list.rows.length;
+  if (nick && !saved) {
+    // On the lists, but this run was not taken (or the answer never came): the list as it is.
+    const rows = list.rows.slice(0, 5).map((r) => ({ ...r, me: r.nick.toLowerCase() === nick.toLowerCase() }));
+    return { board, state: rows.length ? "ok" : "none", rows, rank: null, total: list.total, saved: false, note: "", cta: null };
+  }
+  let entry;
+  let placed;
+  let note;
+  let total;
+  if (saved) {
+    const old = list.rows.find((r) => r.nick.toLowerCase() === nick.toLowerCase());
+    const from = saved.best ? run : (old ?? store.bests()[board] ?? run);
+    entry = { nick, plus: hasPlus(), score: saved.score, wpm: from.wpm, accuracy: from.accuracy };
+    placed = place(list.rows, entry, { rank: saved.rank, complete });
+    total = saved.total;
+    note = `▲ ${t(saved.best ? "top.resBest" : "top.res", { rank: saved.rank, total })}`;
+    // What was read is behind by this result: remember the list with it in.
+    if (placed.inside) topCache.set(board, { at: list.at, rows: placed.rows.slice(0, 50).map(({ me, ...r }) => r), total });
+  } else {
+    const mine = store.bests()[board] ?? run;
+    entry = { nick: t("top.youRow"), plus: false, score: mine.score, wpm: mine.wpm, accuracy: mine.accuracy, preview: true };
+    placed = place(list.rows, entry, { complete });
+    total = list.total + 1;
+    note = list.total === 0 ? t("top.first") : placed.inside ? t("top.wouldBe", { rank: placed.rank, total }) : t("top.outside", { n: list.rows.length, total: list.total });
+  }
+  return { board, state: "ok", rows: miniList(placed, entry), rank: placed.rank, total, saved: !!saved, note, cta: saved ? null : me.user ? "nick" : "login" };
+}
+
 function sendTop(run) {
   const { mode, variant, layout, durationMs, score, wpm: speed, accuracy: acc, level, chars } = run;
   return api.saveTop({ run: { mode, variant, layout, durationMs, score, wpm: speed, accuracy: acc, level, chars } });
@@ -661,10 +742,11 @@ function boardName(board) {
   return parts.join(" · ");
 }
 
-function renderTop() {
+function renderTop(fresh = false) {
   const nick = myNick();
+  let n = 0;
   const row = (r, cls) =>
-    `<tr${cls ? ` class="${cls}"` : ""}><td class="num">${r.rank}</td><td>${esc(r.nick)}${r.plus ? ' <span class="badge">Plus</span>' : ""}</td><td class="num">${r.score}</td><td class="num">${Math.round(r.wpm)}</td><td class="num">${Math.round(r.accuracy * 100)}%</td></tr>`;
+    `<tr${cls ? ` class="${cls}"` : ""} style="--i:${n++}"><td class="num">${r.rank}</td><td>${esc(r.nick)}${r.plus ? ' <span class="badge">Plus</span>' : ""}</td><td class="num">${r.score}</td><td class="num">${Math.round(r.wpm)}</td><td class="num">${Math.round(r.accuracy * 100)}%</td></tr>`;
   const gap = `<tr><td class="gap" colspan="5">…</td></tr>`;
   const same = (r) => !!nick && r.nick.toLowerCase() === nick.toLowerCase();
   // Somebody who is not on the lists sees where their best run in this browser would stand; it is stored nowhere.
@@ -676,6 +758,7 @@ function renderTop() {
     if (at >= 0) body = top.rows.map((r, i) => (i === at ? html : "") + row(i >= at ? { ...r, rank: r.rank + 1 } : r)).join("");
     else body += (preview.rank > top.rows.length + 1 ? gap : "") + html;
   } else if (top.me && !top.rows.some(same)) body += gap + row(top.me, "me");
+  $("top-list").classList.toggle("smash", fresh);
   $("top-list").innerHTML = body
     ? `<div class="scroll"><table><thead><tr><th class="num">#</th><th>${esc(t("top.player"))}</th><th class="num">${esc(t("hud.score"))}</th><th class="num">${esc(t("hud.wpm"))}</th><th class="num">${esc(t("hud.acc"))}</th></tr></thead><tbody>${body}</tbody></table></div>`
     : "";
@@ -708,11 +791,12 @@ async function showTop(board) {
     const got = await api.top(wanted, myNick() ? { nick: myNick() } : mine ? { score: mine.score } : {});
     if (top.board !== wanted) return; // another list was chosen meanwhile
     top = { board: wanted, rows: got.rows ?? [], total: got.total ?? 0, me: got.me ?? null, would: got.would ?? null, mine, state: "ok" };
+    topCache.set(wanted, { at: Date.now(), rows: top.rows, total: top.total });
   } catch {
     if (top.board !== wanted) return;
     top.state = "error";
   }
-  renderTop();
+  renderTop(top.state === "ok");
 }
 
 /** Chooses or changes the account's nickname (null: takes it away, and the account off the lists). */
@@ -945,6 +1029,12 @@ on("top-btn", () => {
   showTop();
 });
 on("res-top-btn", () => showTop(boardOf(game.last?.run) ?? undefined));
+on("res-board-cta", () => {
+  const board = game.last?.board?.board;
+  if (me.user) return showTop(board).then(() => $("nick-input").focus());
+  track("top-login");
+  api.login(`/?login=ok&top=${encodeURIComponent(board ?? "")}`);
+});
 on("top-login", () => {
   track("top-login");
   api.login(`/?login=ok&top=${encodeURIComponent(top.board ?? "")}`);
@@ -1149,7 +1239,7 @@ function snapshot() {
     };
   }
   const lists = game.screen === "top" ? { top: { ...top, nick: myNick() } } : {};
-  return { ...base, result: game.last?.run ?? null, record: game.last?.record ?? null, rank: game.last?.top ?? null, ...lists };
+  return { ...base, result: game.last?.run ?? null, record: game.last?.record ?? null, rank: game.last?.top ?? null, board: game.last?.board ?? null, ...lists };
 }
 
 const HELP = `keysmash: play and check the game without looking at the screen.

@@ -262,20 +262,39 @@ await check("without test mode the clock runs by itself and pauses when the tab 
   await close();
 });
 
-await check("an ordinary visitor never calls the API, with or without the preview flag", async () => {
+await check("an ordinary visitor calls the API for one thing only: the top of a list, once, when a run that has one ends", async () => {
   for (const query of ["?test=1", "?test=1&preview=1"]) {
     const { page, ks, close } = await open("?test=1");
     const calls = [];
     // Our own server only: the visit statistics go to another host.
-    page.on("request", (r) => new URL(r.url()).host === new URL(base).host && /\/(api|auth|stripe)\//.test(new URL(r.url()).pathname) && calls.push(r.url()));
+    page.on("request", (r) => new URL(r.url()).host === new URL(base).host && /\/(api|auth|stripe)\//.test(new URL(r.url()).pathname) && calls.push(new URL(r.url()).pathname + new URL(r.url()).search));
     await page.goto(`${base}/${query}`);
     await page.waitForFunction(() => window.keysmash);
-    await ks(() => {
-      keysmash.start("sprint", { seconds: 15 });
-      return keysmash.autoplay({ ms: 20000, wpm: 60 });
-    });
+    const sprint = () =>
+      ks(() => {
+        keysmash.start("sprint", { seconds: 15, words: "en" });
+        keysmash.autoplay({ ms: 14000, wpm: 60 });
+        return keysmash.state();
+      });
+    assert.equal((await sprint()).phase, "running");
     await page.waitForTimeout(200);
-    assert.deepEqual(calls, [], query);
+    assert.deepEqual(calls, [], `${query}: nothing on the menu or while playing`);
+    await ks(() => keysmash.step(2000));
+    await page.waitForFunction(() => keysmash.state().board?.state !== "loading");
+    assert.deepEqual(calls, ["/api/top?board=sprint%3Aen%3A15"], `${query}: the list, and no score with it`);
+    // again on the same list: it is remembered; practice has no list at all
+    await sprint();
+    await ks(() => keysmash.step(2000));
+    await ks(() => {
+      keysmash.start("words", { zen: true });
+      keysmash.type(" ");
+      keysmash.autoplay({ ms: 5000, wpm: 40 });
+      document.getElementById("logo").click();
+      document.getElementById("quit-btn").click();
+    });
+    assert.equal((await ks(() => keysmash.state())).screen, "results");
+    await page.waitForTimeout(200);
+    assert.equal(calls.length, 1, `${query}: ${calls}`);
     assert.equal(await page.locator("#account-btn").isVisible(), true, "logging in is offered (PLUS is on in js/config.js)");
     await close();
   }
@@ -428,8 +447,27 @@ await check("top lists (a stand-in server): without a login the list shows where
   assert.equal(s.screen, "results");
   const score = s.result.score;
   assert.ok(score > 300 && score < 900, `a score between the two on the stand-in list: ${score}`);
-  await page.waitForTimeout(200);
-  assert.deepEqual(seen, [], "playing calls nothing");
+  // the result comes with the top of its list, and the run drawn in where it would stand; no score is sent for it
+  await page.waitForFunction(() => keysmash.state().board?.state === "ok");
+  assert.deepEqual(seen.map((x) => x.key + x.search), ["GET /api/top?board=sprint%3Aen%3A15"]);
+  s = await ks(() => keysmash.state());
+  assert.deepEqual(s.board.rows.map((r) => [r.rank, r.nick, r.score]), [[1, "Anna", 900], [2, "You (not saved)", score], [3, "<b>Bo</b>", 300]]);
+  assert.deepEqual([s.board.rank, s.board.total, s.board.saved, s.board.cta], [2, 3, false, "login"]);
+  let text = await ks(() => keysmash.text());
+  assert.match(text, /Top list · Sprint · English · 15 s/i);
+  assert.match(text, /1 Anna Plus 900 95 WPM/);
+  assert.match(text, new RegExp(`2 You \\(not saved\\) ${score} `));
+  assert.match(text, /You would be number 2 of 3\./);
+  assert.match(text, /\[Log in and save your place\]/);
+  assert.equal(await page.locator("#res-board .lb-row.me.preview").count(), 1);
+  assert.equal(await page.locator("#res-board b b, #res-board span b").count(), 0, "a nickname is text, never markup");
+  // Enter still plays again, and the same list is not read twice
+  await page.keyboard.press("Enter");
+  assert.equal((await ks(() => keysmash.state())).screen, "play");
+  await ks(() => keysmash.autoplay({ ms: 20000, wpm: 30 }));
+  await page.waitForFunction(() => keysmash.state().board?.state === "ok");
+  assert.equal(seen.length, 1);
+  assert.equal((await ks(() => keysmash.state())).board.rows[1].score, score, "the best run of this browser, not the last one");
 
   // from the result to the list the run belongs on: the run is shown where it would stand, and stored nowhere
   await page.locator("#res-top-btn").click();
@@ -439,7 +477,7 @@ await check("top lists (a stand-in server): without a login the list shows where
   assert.deepEqual(s.top.rows.map((r) => r.nick), ["Anna", "<b>Bo</b>"]);
   assert.deepEqual([s.top.nick, s.top.would, s.top.mine.score], [null, 2, score]);
   assert.equal(seen.at(-1).search, `?board=sprint%3Aen%3A15&score=${score}`);
-  let text = await ks(() => keysmash.text());
+  text = await ks(() => keysmash.text());
   assert.match(text, /screen: top/);
   assert.match(text, /1 Anna Plus 900 95 95%/);
   assert.match(text, new RegExp(`2 You \\(not saved\\) ${score} `));
@@ -460,6 +498,15 @@ await check("top lists (a stand-in server): without a login the list shows where
   const [login] = await Promise.all([page.waitForRequest((r) => r.url().includes("/auth/login")), page.locator("#top-login").click()]);
   assert.equal(new URL(login.url()).searchParams.get("return"), "/?login=ok&top=sprint%3Aen%3A15");
   assert.ok(seen.every((x) => x.key === "GET /api/top" || x.key === "GET /auth/login"), JSON.stringify(seen.map((x) => x.key)));
+
+  // the same from the results screen, where the button is the thing to press; the page neither scrolls sideways nor takes the focus
+  await page.goto(`${base}/?test=1`);
+  await page.waitForFunction(() => window.keysmash);
+  await sprint();
+  await page.waitForFunction(() => keysmash.state().board?.state === "ok");
+  assert.deepEqual(await page.evaluate(() => [document.documentElement.scrollWidth <= innerWidth, document.activeElement?.id ?? ""]), [true, ""]);
+  const [resLogin] = await Promise.all([page.waitForRequest((r) => r.url().includes("/auth/login")), page.locator("#res-board-cta").click()]);
+  assert.equal(new URL(resLogin.url()).searchParams.get("return"), "/?login=ok&top=sprint%3Aen%3A15");
 
   // back from the login: a name that is taken, then one that is free, and the bests of this browser follow
   await page.unroute(/\/(api|auth)\//);
@@ -495,7 +542,15 @@ await check("top lists (a stand-in server): without a login the list shows where
   await sprint();
   await page.waitForFunction(() => keysmash.state().rank);
   assert.equal(seen.filter((x) => x.key === "POST /api/top").length, before + 1);
-  assert.match(await ks(() => keysmash.text()), /Top list: number 61 of 73 with a new best/);
+  await page.waitForFunction(() => keysmash.state().board?.state === "ok");
+  s = await ks(() => keysmash.state());
+  assert.deepEqual(s.board.rows.map((r) => (r.gap ? "…" : `${r.rank} ${r.nick}`)), ["1 Anna", "2 <b>Bo</b>", "…", "61 Tester"]);
+  assert.deepEqual([s.board.saved, s.board.cta], [true, null]);
+  text = await ks(() => keysmash.text());
+  assert.match(text, /Top list: number 61 of 73 with a new best/);
+  assert.match(text, /61 Tester 100 /);
+  assert.equal(await page.locator("#res-board-cta").isVisible(), false);
+  assert.equal(await page.locator("#res-board .lb-row.me").count(), 1);
   // practice has no list
   await ks(() => {
     keysmash.start("words", { zen: true });

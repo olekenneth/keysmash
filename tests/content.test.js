@@ -6,7 +6,7 @@ import { LAYOUTS, stages, stageAt } from "../js/layouts.js";
 import { WORDS } from "../js/data/words.js";
 import { CODE } from "../js/data/code.js";
 import { mergeKeys, keyTable, weakKeys, heat, isBest } from "../js/stats.js";
-import { boardKey, boardOf, nickOk } from "../js/top.js";
+import { boardKey, boardOf, nickOk, place, miniList } from "../js/top.js";
 import { createStore } from "../js/store.js";
 import { rainText, sprintText } from "../js/text.js";
 import { createRain, step, type } from "../js/engine.js";
@@ -161,4 +161,28 @@ test("only what everybody plays alike has a top list", () => {
   assert.equal(boardOf({ mode: "words", variant: "en", chars: 0 }), null);
   assert.ok(["abc", "Ole-Kenneth_1", "Blåbærsyltetøy", " padded "].every(nickOk));
   assert.ok(!["", "ab", "12345678901234567", "a b c", "<b>x</b>", "a.b.c"].some(nickOk));
+});
+
+test("a result is placed on a list behind those who have its score, and the few rows around it are shown", () => {
+  const rows = [90, 80, 80, 70, 60, 50, 40, 30].map((score, i) => ({ rank: i + 1, nick: `p${i + 1}`, score }));
+  const me = { nick: "You", score: 80 };
+  let p = place(rows, me);
+  assert.deepEqual([p.rank, p.inside, p.rows.length], [4, true, 9]);
+  assert.deepEqual(p.rows.slice(2, 5).map((r) => [r.rank, r.nick, !!r.me]), [[3, "p3", false], [4, "You", true], [5, "p4", false]]);
+  assert.deepEqual(miniList(p, me).map((r) => r.nick), ["p1", "p2", "p3", "You", "p4"]);
+  // further down: the top three, a gap, and a neighbour on each side
+  p = place(rows, { nick: "You", score: 45 });
+  assert.equal(p.rank, 7);
+  assert.deepEqual(miniList(p, me).map((r) => (r.gap ? "…" : `${r.rank} ${r.nick}`)), ["1 p1", "2 p2", "3 p3", "…", "6 p6", "7 You", "8 p7"]);
+  // last of a whole list, and below the part of a longer one that was read
+  assert.deepEqual([place(rows, { nick: "You", score: 1 }).rank, place([], me).rank], [9, 1]);
+  p = place(rows, { nick: "You", score: 1 }, { complete: false });
+  assert.deepEqual([p.rank, p.inside], [null, false]);
+  assert.deepEqual(miniList(p, { nick: "You", score: 1 }).map((r) => (r.gap ? "…" : `${r.rank} ${r.nick}`)), ["1 p1", "2 p2", "3 p3", "…", "null You"]);
+  // the server's word on the place wins, and the player's old row is not shown twice
+  p = place(rows, { nick: "P5", score: 85 }, { rank: 2 });
+  assert.deepEqual(p.rows.slice(0, 3).map((r) => `${r.rank} ${r.nick}`), ["1 p1", "2 P5", "3 p2"]);
+  assert.equal(p.rows.length, 8);
+  p = place(rows, { nick: "p5", score: 5 }, { rank: 61, complete: false });
+  assert.deepEqual([p.rank, p.inside, p.rows.length], [61, false, 7]);
 });
