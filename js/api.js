@@ -49,10 +49,10 @@ export const api = {
   saveDaily: (result) => call("POST", "/api/daily", result),
 };
 
-/** The seed of the day's challenge when the API cannot be asked: the same hash of the UTC date (FNV-1a). */
+/** The seed of the day's challenge: FNV-1a (32 bits) over "keysmash-daily:YYYY-MM-DD", as the server computes it (worker/, data.rs). */
 export function dailySeed(day) {
   let h = 0x811c9dc5;
-  for (const c of `keysmash:${day}`) {
+  for (const c of `keysmash-daily:${day}`) {
     h ^= c.charCodeAt(0);
     h = Math.imul(h, 0x01000193) >>> 0;
   }

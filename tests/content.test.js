@@ -142,6 +142,8 @@ test("both languages have every string", () => {
 
 test("the day's seed is the same for everyone", () => {
   assert.equal(dailySeed("2026-12-22"), dailySeed("2026-12-22"));
+  // The server must give the same number (worker/crates/core/tests/api/data.rs has the same check).
+  assert.equal(dailySeed("2026-12-15"), 0xfa01ed9d);
   assert.notEqual(dailySeed("2026-12-22"), dailySeed("2026-12-23"));
   assert.equal(today(Date.UTC(2026, 11, 22, 23, 59)), "2026-12-22");
 });
