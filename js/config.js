@@ -6,4 +6,4 @@
 //   "on"       shown to everyone
 // The server has its own switch (PLUS in worker/wrangler.toml); this one only decides what is shown.
 // A visitor who is not logged in never causes a call to the API: the game needs none.
-export const PLUS = "preview";
+export const PLUS = "on";

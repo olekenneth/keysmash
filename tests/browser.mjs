@@ -46,14 +46,18 @@ async function open(query = "?test=1&seed=7", viewport = { width: 1280, height: 
   return { page, ks, problems, close: () => context.close() };
 }
 
-await check("the menu shows the free modes and nothing about accounts without the API", async () => {
+await check("the menu shows the free modes, and the Plus ones marked as Plus", async () => {
   const { page, ks, problems, close } = await open();
-  assert.deepEqual(await ks(() => keysmash.modes()), ["keys", "words", "code", "sprint", "codesprint", "daily"]);
+  assert.deepEqual(await ks(() => keysmash.modes()), ["keys", "words", "code", "sprint", "codesprint", "daily", "weak", "pack"]);
   const text = await ks(() => keysmash.text());
   assert.match(text, /screen: home/);
   assert.match(text, /Type what falls before it lands/);
-  assert.equal(await page.locator("#plus-btn").isVisible(), false);
-  assert.equal(await page.locator("#account-btn").isVisible(), false);
+  assert.equal(await page.locator("#plus-btn").isVisible(), true);
+  assert.equal(await page.locator("#account-btn").innerText(), "Log in");
+  // A Plus mode leads to the offer, not into a game, for somebody who is not logged in.
+  await page.keyboard.press("7");
+  assert.match(await ks(() => keysmash.text()), /screen: plus[\s\S]*Log in to buy/);
+  await ks(() => keysmash.home());
   assert.match(await ks(() => keysmash.help()), /keysmash\.start/);
   assert.deepEqual(problems, []);
   await close();
@@ -271,7 +275,7 @@ await check("an ordinary visitor never calls the API, with or without the previe
     });
     await page.waitForTimeout(200);
     assert.deepEqual(calls, [], query);
-    assert.equal(await page.locator("#account-btn").isVisible(), query.includes("preview"));
+    assert.equal(await page.locator("#account-btn").isVisible(), true, "logging in is offered (PLUS is on in js/config.js)");
     await close();
   }
 });

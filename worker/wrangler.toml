@@ -38,6 +38,6 @@ PUBLIC_URL = "https://keysmash.no"
 ALLOWED_ORIGINS = "https://keysmash.no"
 # The switch for buying Plus. "on": for everybody. "preview": works exactly like "on" here; the pages hide it from
 # ordinary visitors. Anything else: Checkout answers 503 (those who have Plus keep it).
-PLUS = "preview"
+PLUS = "on"
 # The price at Stripe is found by this lookup key (scripts/stripe-setup.mjs makes it), in test and in live mode alike.
 STRIPE_PRICE_LOOKUP = "keysmash_plus_lifetime"
