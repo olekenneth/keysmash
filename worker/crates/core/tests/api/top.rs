@@ -182,13 +182,16 @@ fn what_cannot_have_been_played_is_kept_off_the_lists() {
 }
 
 #[test]
-fn the_first_result_of_a_days_challenge_stands_and_old_days_are_removed() {
+fn the_best_result_of_a_days_challenge_stands_and_old_days_are_removed() {
     let w = World::new();
     let anna = player(&w, "anna", "Anna");
     let day = |d: &str, wpm: f64| with(sprint(wpm), json!({ "mode": "daily", "variant": d }));
     assert_eq!(top(&w, &anna, day("2026-12-15", 50.0)).json()["best"], true);
     let again = w.send_at("POST", "/api/top", &anna, json!({ "run": day("2026-12-15", 90.0) }), NOW + MIN).json();
-    assert_eq!((again["best"].as_bool(), again["score"].as_i64()), (Some(false), Some(475)));
+    assert_eq!(again["best"], true);
+    assert!(again["score"].as_i64().unwrap() > 475, "{again}");
+    let worse = w.send_at("POST", "/api/top", &anna, json!({ "run": day("2026-12-15", 40.0) }), NOW + 2 * MIN).json();
+    assert_eq!((worse["best"].as_bool(), worse["score"].as_i64()), (Some(false), again["score"].as_i64()));
     assert_eq!(top(&w, &anna, day("2026-12-14", 60.0)).json()["board"], "daily:2026-12-14");
     assert_eq!(w.db.count("tops"), 2);
     // a week on, the next result takes the old days with it; the other lists stay

@@ -79,8 +79,8 @@ Details worth knowing when writing the pages:
   Plus now. A visitor who is not on a list asks with `score` where their best would stand, and the page draws it in.
 - **A list** is `mode:variant` for the games everybody plays alike: `keys:<layout>`, `words:<en|nb>`, `code:<language>`,
   `sprint:<en|nb>:<15|30|60|120>`, `codesprint:<language>:<seconds>` and `daily:<YYYY-MM-DD>`. Practice (`:zen`), the
-  weak keys and the player's own texts have none. A player has one row per list: the best score, and on a day's list
-  the first result (today's or yesterday's UTC day; the lists of older days are deleted after a week). A row is not
+  weak keys and the player's own texts have none. A player has one row per list: the best score (a day's list takes
+  results on that UTC day and the day after; the lists of older days are deleted after a week). A row is not
   rewritten sooner than ten seconds after it was last written. Of two equal
   scores the one that came first is ahead.
 - **The results are the browser's word.** `POST /api/top` takes the `run` of `POST /api/runs` (without `keys`) and

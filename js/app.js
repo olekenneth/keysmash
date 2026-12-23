@@ -883,8 +883,11 @@ async function afterReturn() {
   const clean = () => history.replaceState(null, "", location.pathname);
   if (params.get("login") === "ok") {
     clean();
+    // Somebody who is on the lists already may have played before logging in: those results go to the lists now.
+    const board = params.has("top") ? asBoard(params.get("top")) : undefined;
+    if (myNick()) await sendBests();
     // Back from a login that started on the top lists: on with the nickname.
-    if (params.has("top") && me.user) showTop(asBoard(params.get("top")));
+    if (params.has("top") && me.user) showTop(board);
   }
   else if (params.get("login") === "failed") {
     toast(t("login.failed"));

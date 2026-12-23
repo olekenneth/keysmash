@@ -143,27 +143,17 @@ pub async fn submit(db: &impl Db, user: &User, run: &Run, now: i64) -> Result<Va
     }
     let player = user.id.as_str();
     let values = vals![board.key.as_str(), player, run.score, run.wpm, run.accuracy, now];
-    let changed = if board.day.is_some() {
-        // The same text for everybody, so the first result of the day stands.
-        let made = exec(
-            db,
-            "INSERT INTO tops (board, player, score, wpm, accuracy, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (board, player) DO NOTHING",
-            values,
-        )
-        .await?;
-        if made > 0 {
-            let oldest = format!("daily:{}", day_string(today - DAILY_KEEP_DAYS));
-            exec(db, "DELETE FROM tops WHERE board >= 'daily:' AND board < ?1", vals![oldest]).await?;
-        }
-        made
-    } else {
-        exec(
-            db,
-            "INSERT INTO tops (board, player, score, wpm, accuracy, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (board, player) DO UPDATE SET score = excluded.score, wpm = excluded.wpm, accuracy = excluded.accuracy, at = excluded.at WHERE excluded.score > tops.score AND excluded.at - tops.at >= ?7",
-            [values, vals![REWRITE_MS]].concat(),
-        )
-        .await?
-    };
+    // A player's row holds their best result, on a day's list as on the others.
+    let changed = exec(
+        db,
+        "INSERT INTO tops (board, player, score, wpm, accuracy, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (board, player) DO UPDATE SET score = excluded.score, wpm = excluded.wpm, accuracy = excluded.accuracy, at = excluded.at WHERE excluded.score > tops.score AND excluded.at - tops.at >= ?7",
+        [values, vals![REWRITE_MS]].concat(),
+    )
+    .await?;
+    if changed > 0 && board.day.is_some() {
+        let oldest = format!("daily:{}", day_string(today - DAILY_KEEP_DAYS));
+        exec(db, "DELETE FROM tops WHERE board >= 'daily:' AND board < ?1", vals![oldest]).await?;
+    }
     let mine = first(db, "SELECT player, score, at FROM tops WHERE board = ?1 AND player = ?2", vals![board.key.as_str(), player])
         .await?
         .ok_or_else(|| Error::Internal("result vanished".into()))?;

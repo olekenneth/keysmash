@@ -301,9 +301,9 @@ await check("an ordinary visitor calls the API for one thing only: the top of a 
 });
 
 // A stand-in for the account server (worker/), answering as its contract says.
-async function withApi(page, { plus, loggedIn = true }) {
+async function withApi(page, { plus, loggedIn = true, nick = null }) {
   const seen = [];
-  const user = { id: "u1", plus, plusSince: plus ? Date.UTC(2026, 11, 1) : null, createdAt: 1, nick: null };
+  const user = { id: "u1", plus, plusSince: plus ? Date.UTC(2026, 11, 1) : null, createdAt: 1, nick };
   const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
   await page.route(/\/(api|auth)\//, async (route) => {
     const req = route.request();
@@ -570,6 +570,25 @@ await check("top lists (a stand-in server): without a login the list shows where
   await page.locator("#nick-remove").click();
   await page.waitForFunction(() => keysmash.state().top?.nick === null && keysmash.state().top.state === "ok");
   assert.deepEqual(seen.filter((x) => x.key === "POST /api/nick").at(-1).body, { nick: null });
+
+  // somebody who has a nickname already plays logged out and logs in: the bests of this browser go to the lists then
+  await page.unroute(/\/(api|auth)\//);
+  seen = await withApi(page, { plus: false, loggedIn: false });
+  await page.goto(`${base}/?test=1`);
+  await page.waitForFunction(() => window.keysmash);
+  s = await ks(() => {
+    keysmash.start("daily");
+    return keysmash.autoplay({ ms: 70000, wpm: 60 });
+  });
+  assert.equal(s.screen, "results");
+  const day = s.result.variant;
+  await page.unroute(/\/(api|auth)\//);
+  seen = await withApi(page, { plus: false, nick: "Tester" });
+  await page.goto(`${base}/?test=1&login=ok&top=${encodeURIComponent(`daily:${day}`)}`);
+  await page.waitForFunction(() => window.keysmash && keysmash.state().top?.state === "ok");
+  const posted = seen.filter((x) => x.key === "POST /api/top").map((x) => `${x.body.run.mode}:${x.body.run.variant}`);
+  assert.ok(posted.includes(`daily:${day}`) && posted.includes("sprint:en:15"), JSON.stringify(posted));
+  assert.equal((await ks(() => keysmash.state())).top.board, `daily:${day}`);
   assert.deepEqual(problems, []);
   await close();
 });
