@@ -103,6 +103,8 @@ pub async fn delete_user(db: &impl Db, user_id: &str) -> Result<()> {
             ("DELETE FROM key_stats WHERE user_id = ?1", vals![user_id]),
             ("DELETE FROM packs WHERE user_id = ?1", vals![user_id]),
             ("DELETE FROM daily WHERE user_id = ?1", vals![user_id]),
+            ("DELETE FROM tops WHERE player = ?1", vals![user_id]),
+            ("DELETE FROM players WHERE id = ?1", vals![user_id]),
             ("UPDATE purchases SET user_id = NULL WHERE user_id = ?1", vals![user_id]),
             ("DELETE FROM users WHERE id = ?1", vals![user_id]),
         ],

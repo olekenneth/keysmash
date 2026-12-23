@@ -47,6 +47,12 @@ export const api = {
   deletePack: (id) => call("DELETE", `/api/packs/${encodeURIComponent(id)}`, {}),
   daily: () => call("GET", "/api/daily"),
   saveDaily: (result) => call("POST", "/api/daily", result),
+  /** A top list: `{ board, rows: [{ rank, nick, plus, score, wpm, accuracy }], total, me }`. */
+  top: (board, nick) => call("GET", `/api/top?board=${encodeURIComponent(board)}${nick ? `&nick=${encodeURIComponent(nick)}` : ""}`),
+  /** A finished run for the lists: `{ key?, run }`. Only sent for a player who chose a nickname. */
+  saveTop: (body) => call("POST", "/api/top", body),
+  /** Chooses the nickname shown on the lists (`nick: null` takes it away): `{ key?, nick }`. */
+  setNick: (body) => call("POST", "/api/nick", body),
 };
 
 /** The seed of the day's challenge: FNV-1a (32 bits) over "keysmash-daily:YYYY-MM-DD", as the server computes it (worker/, data.rs). */

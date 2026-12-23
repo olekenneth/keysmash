@@ -18,13 +18,13 @@ fn me_says_who_is_logged_in() {
     let me = w.get("/api/me", &cookie);
     assert_eq!(
         me.json(),
-        json!({ "user": { "id": id, "plus": false, "plusSince": null, "createdAt": NOW }, "plus": "on", "price": { "amount": 4900, "currency": "nok" } })
+        json!({ "user": { "id": id, "plus": false, "plusSince": null, "createdAt": NOW, "nick": null }, "plus": "on", "price": { "amount": 4900, "currency": "nok" } })
     );
     assert!(me.set_cookies().is_empty());
     assert_eq!(me.header("access-control-allow-origin"), Some(SITE));
 
     w.give_plus("a");
-    assert_eq!(w.get("/api/me", &cookie).json()["user"], json!({ "id": id, "plus": true, "plusSince": NOW, "createdAt": NOW }));
+    assert_eq!(w.get("/api/me", &cookie).json()["user"], json!({ "id": id, "plus": true, "plusSince": NOW, "createdAt": NOW, "nick": null }));
 
     // the switch is passed on as it is set; whoever has Plus keeps it
     w.cfg.plus = "preview".into();
@@ -87,10 +87,14 @@ fn fill(w: &World, sub: &str, session: &str) -> String {
     assert_eq!(w.send("POST", "/api/runs", &cookie, run).status(), 200);
     assert_eq!(w.send("POST", "/api/packs", &cookie, json!({ "name": "n", "kind": "text", "content": "c" })).status(), 200);
     assert_eq!(w.send("POST", "/api/daily", &cookie, json!({ "day": "2026-12-15", "score": 1, "wpm": 1, "accuracy": 1 })).status(), 200);
+    assert_eq!(w.send("POST", "/api/nick", &cookie, json!({ "nick": format!("nick-{sub}") })).status(), 200);
+    let top =
+        json!({ "mode": "words", "variant": "en", "layout": "qwerty", "durationMs": 60_000, "score": 100, "wpm": 20, "accuracy": 1, "level": 1, "chars": 100 });
+    assert_eq!(w.send("POST", "/api/top", &cookie, json!({ "run": top })).json()["board"], "words:en");
     cookie
 }
 
-const USER_TABLES: [&str; 6] = ["users", "sessions", "runs", "key_stats", "packs", "daily"];
+const USER_TABLES: [&str; 8] = ["users", "sessions", "runs", "key_stats", "packs", "daily", "players", "tops"];
 
 #[test]
 fn deleting_the_account_removes_everything_but_the_bookkeeping() {
@@ -109,7 +113,11 @@ fn deleting_the_account_removes_everything_but_the_bookkeeping() {
     assert_eq!(w.get("/api/me", &a).json()["user"], json!(null));
     // nothing of A is left, and all of B is
     for t in USER_TABLES {
-        let col = if t == "users" { "id" } else { "user_id" };
+        let col = match t {
+            "users" | "players" => "id",
+            "tops" => "player",
+            _ => "user_id",
+        };
         assert_eq!(w.db.rows(&format!("SELECT {col} AS u FROM {t}")).iter().map(|r| r.text("u")).collect::<Vec<_>>(), vec![id_b.clone()], "{t}");
     }
     assert!(w.has_plus(&b));

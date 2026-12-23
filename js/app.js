@@ -20,6 +20,7 @@ import { rainText, sprintText } from "./text.js";
 import { api, dailySeed, today } from "./api.js";
 import { t, setLang, getLang, translate } from "./i18n.js";
 import { PLUS } from "./config.js";
+import { boardKey, boardOf, nickOk } from "./top.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -58,6 +59,7 @@ let me = { available: false, user: null, plus: "off" };
 let daily = null; // { day, seed, streak?, best?, done? }
 let cloudKeys = null; // per-key totals from the account (Plus), for the current layout
 let editingPack = null;
+let top = { board: null, rows: [], total: 0, me: null, state: "idle" }; // the top list on the screen; state: idle | loading | ok | error
 
 // Old links: ?theme=matrix still chooses the theme. A theme that no longer exists becomes the default.
 if (params.has("theme") && THEMES[params.get("theme")]) store.set("theme", params.get("theme"));
@@ -133,6 +135,7 @@ function applyLang() {
   renderOptions();
   renderAccountBar();
   if (game.screen === "home") renderHome();
+  if (game.screen === "top") showTop(top.board);
 }
 
 function visibleModes() {
@@ -178,6 +181,7 @@ function renderAccountBar() {
   const shown = accountsShown();
   $("plus-btn").hidden = !shown || hasPlus();
   $("account-btn").hidden = !shown;
+  $("top-btn").hidden = !shown;
   $("account-btn").textContent = me.user ? t("btn.account") : t("btn.login");
 }
 
@@ -495,6 +499,15 @@ function finish() {
     }
   }
   if (game.mode === "daily" && daily) daily.done = true;
+  if (boardOf(run) && myNick()) {
+    const last = game.last;
+    sendTop(run)
+      .then((r) => {
+        last.top = r.board ? r : null;
+        if (game.last === last && game.screen === "results") paintResultTop();
+      })
+      .catch(() => {});
+  }
   if (record && previous) audio.record();
   else audio.over();
   if (TEST) showResults();
@@ -547,7 +560,16 @@ function showResults() {
   up.hidden = !(accountsShown() && !hasPlus());
   if (!up.hidden) up.innerHTML = `${esc(t("plus.f2"))} <button type="button" class="pill" data-go="plus">Plus</button>`;
   $("copy-btn").textContent = t("btn.copy");
+  $("res-top-btn").hidden = !(accountsShown() && boardOf(run));
+  paintResultTop();
   show("results");
+}
+
+/** Where the run put the player on its top list, once the server has answered. */
+function paintResultTop() {
+  const r = game.last?.top;
+  $("res-top").hidden = !r;
+  if (r) $("res-top").textContent = `▲ ${t(r.best ? "top.resBest" : "top.res", { rank: r.rank, total: r.total })}`;
 }
 
 function shareText() {
@@ -597,6 +619,117 @@ async function showStats() {
   } catch {
     // The local numbers are already shown.
   }
+}
+
+// ---------------------------------------------------------------- top lists
+
+/** The browser's own player when there is no account: `{ key, nick }`, made when a nickname is chosen. */
+const localPlayer = () => store.flag("player") || null;
+/** The nickname this player is shown under on the lists; null for somebody who has not chosen one. */
+const myNick = () => me.user?.nick ?? localPlayer()?.nick ?? null;
+
+function newKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function sendTop(run) {
+  const { mode, variant, layout, durationMs, score, wpm: speed, accuracy: acc, level, chars } = run;
+  const key = me.user?.nick ? undefined : localPlayer()?.key;
+  return api.saveTop({ key, run: { mode, variant, layout, durationMs, score, wpm: speed, accuracy: acc, level, chars } });
+}
+
+/** The lists offered: the day's challenge, and the ones for the options chosen on the menu. */
+function topBoards() {
+  const s = store.settings;
+  const day = daily?.day ?? today();
+  return [
+    boardKey("daily", day),
+    boardKey("daily", today(Date.parse(day) - 86400000)),
+    boardKey("sprint", `${s.words}:${s.sprintSeconds}`),
+    boardKey("codesprint", `${s.code}:${s.sprintSeconds}`),
+    boardKey("words", s.words),
+    boardKey("keys", s.layout),
+    boardKey("code", s.code),
+  ].filter(Boolean);
+}
+
+function boardName(board) {
+  const [mode, what, seconds] = board.split(":");
+  const day = daily?.day ?? today();
+  const parts = [t(`mode.${mode}`)];
+  if (mode === "daily") parts.push(what === day ? t("top.today") : what === today(Date.parse(day) - 86400000) ? t("top.yesterday") : what);
+  else if (mode === "keys") parts.push(LAYOUTS[what]?.name ?? what);
+  else if (mode === "code" || mode === "codesprint") parts.push(CODE[what]?.name ?? what);
+  else parts.push(t(`lang.${what}`));
+  if (seconds) parts.push(t("seconds", { n: seconds }));
+  return parts.join(" · ");
+}
+
+function renderTop() {
+  const nick = myNick();
+  const row = (r, mine) =>
+    `<tr${mine ? ' class="me"' : ""}><td class="num">${r.rank}</td><td>${esc(r.nick)}${r.plus ? ' <span class="badge">Plus</span>' : ""}</td><td class="num">${r.score}</td><td class="num">${Math.round(r.wpm)}</td><td class="num">${Math.round(r.accuracy * 100)}%</td></tr>`;
+  const same = (r) => !!nick && r.nick.toLowerCase() === nick.toLowerCase();
+  let list = "";
+  if (top.rows.length > 0) {
+    const below = top.me && !top.rows.some(same) ? `<tr><td class="gap" colspan="5">…</td></tr>${row(top.me, true)}` : "";
+    list = `<div class="scroll"><table><thead><tr><th class="num">#</th><th>${esc(t("top.player"))}</th><th class="num">${esc(t("hud.score"))}</th><th class="num">${esc(t("hud.wpm"))}</th><th class="num">${esc(t("hud.acc"))}</th></tr></thead><tbody>${top.rows.map((r) => row(r, same(r))).join("")}${below}</tbody></table></div>`;
+  }
+  $("top-list").innerHTML = list;
+  $("top-note").textContent = top.state === "error" ? t("top.error") : top.state !== "ok" ? "" : top.total === 0 ? t("top.empty") : t("top.total", { n: top.total });
+  const standing = !nick ? t("top.none") : `${t("top.as", { nick })} ${top.state !== "ok" ? "" : top.me ? t("top.rank", { rank: top.me.rank, total: top.total, score: top.me.score }) : t("top.unranked")}`;
+  $("top-nick").textContent = standing.trim();
+  $("nick-remove").hidden = !nick;
+}
+
+/** Opens the top lists on `board` (or the one shown last, or the day's challenge) and fetches it. */
+async function showTop(board) {
+  const list = topBoards();
+  const wanted = board ?? (list.includes(top.board) ? top.board : list[0]);
+  if (!list.includes(wanted)) list.push(wanted);
+  options($("top-board"), list.map((b) => [b, boardName(b)]), wanted);
+  if (game.screen !== "top") $("nick-input").value = myNick() ?? "";
+  top = { board: wanted, rows: [], total: 0, me: null, state: "loading" };
+  renderTop();
+  show("top");
+  try {
+    const got = await api.top(wanted, myNick());
+    if (top.board !== wanted) return; // another list was chosen meanwhile
+    top = { board: wanted, rows: got.rows ?? [], total: got.total ?? 0, me: got.me ?? null, state: "ok" };
+  } catch {
+    if (top.board !== wanted) return;
+    top.state = "error";
+  }
+  renderTop();
+}
+
+/** Chooses or changes the nickname (null: takes it away), for the account or for this browser. */
+async function saveNick(nick) {
+  const local = localPlayer();
+  const had = myNick();
+  const key = me.user ? local?.key : (local?.key ?? newKey());
+  try {
+    const r = await api.setNick({ key, nick });
+    if (me.user) {
+      // The account has the name now, and with it whatever this browser had on the lists.
+      me.user.nick = r.nick;
+      store.setFlag("player", false);
+    } else store.setFlag("player", r.nick ? { key, nick: r.nick } : false);
+    $("nick-input").value = r.nick ?? "";
+    toast(t(r.nick ? "top.saved" : "top.removed"));
+    track(r.nick ? "top-join" : "top-leave");
+    if (r.nick && !had) await sendBests();
+  } catch (e) {
+    toast(t(e.code === "nick_taken" ? "top.taken" : e.code === "bad_nick" ? "top.bad" : e.code === "rate_limited" ? "top.busy" : "plus.error"));
+  }
+  showTop(top.board);
+}
+
+/** A new player's personal bests go to the lists, so the first visit is not to an empty row. */
+async function sendBests() {
+  const mine = Object.values(store.bests()).filter(boardOf).sort((a, b) => b.at - a.at).slice(0, 12);
+  for (const run of mine) await sendTop(run).catch(() => {});
 }
 
 // ---------------------------------------------------------------- account and Plus
@@ -797,6 +930,23 @@ on("res-home-btn", () => show("home"));
 on("stats-home-btn", () => show("home"));
 on("plus-home-btn", () => show("home"));
 on("packs-home-btn", () => show("home"));
+on("top-home-btn", () => show("home"));
+on("top-btn", () => {
+  if (game.phase === "running") pause();
+  showTop();
+});
+on("res-top-btn", () => showTop(boardOf(game.last?.run) ?? undefined));
+on("nick-remove", () => {
+  if (confirm(t("top.confirm"))) saveNick(null);
+});
+$("top-board").addEventListener("change", (e) => showTop(e.target.value));
+$("top-form").addEventListener("submit", (e) => e.preventDefault());
+$("nick-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const nick = $("nick-input").value.trim();
+  if (!nickOk(nick)) return toast(t("top.bad"));
+  saveNick(nick);
+});
 on("stats-btn", () => {
   if (game.phase === "running") pause();
   showStats();
@@ -985,7 +1135,8 @@ function snapshot() {
       upcoming: s.chars.slice(s.pos, s.pos + 80).join(""),
     };
   }
-  return { ...base, result: game.last?.run ?? null, record: game.last?.record ?? null };
+  const lists = game.screen === "top" ? { top: { ...top, nick: myNick() } } : {};
+  return { ...base, result: game.last?.run ?? null, record: game.last?.record ?? null, rank: game.last?.top ?? null, ...lists };
 }
 
 const HELP = `keysmash: play and check the game without looking at the screen.
@@ -997,6 +1148,7 @@ Open the page with ?test=1 to stop the clock (time only moves with step()) and s
   keysmash.state()                 the game as an object: score, lives, drops (lowest first) or the sprint text ahead
   keysmash.text()                  the same as text: what a person would see
   keysmash.autoplay({ ms, wpm, errorRate })   a simulated player for that much game time (test mode); returns state()
+  keysmash.top(board)              opens a top list ("sprint:en:60", "words:nb", "daily:2026-12-23"; none: the day's challenge); state().top has its rows
   keysmash.pause() / resume() / home() / results()
 Every call returns the new state (text() returns a string).`;
 
@@ -1052,6 +1204,10 @@ window.keysmash = {
   home() {
     game.phase = "idle";
     show("home");
+    return snapshot();
+  },
+  top(board) {
+    showTop(board && boardKey(...String(board).split(/:(.*)/s).slice(0, 2)) ? String(board) : undefined);
     return snapshot();
   },
   results: () => game.last,

@@ -13,6 +13,8 @@
 //!   POST   /api/runs, GET /api/runs, GET /api/stats        finished games and statistics (Plus)
 //!   GET/POST /api/packs, GET/PUT/DELETE /api/packs/{id}    the user's own packs (Plus)
 //!   GET    /api/daily                the day's challenge (everybody); POST stores a result (Plus)
+//!   GET    /api/top?board=           a top list (everybody); POST a finished game for the lists (anybody with a nickname)
+//!   POST   /api/nick                 chooses the nickname shown on the lists, or takes it away (with or without an account)
 //!
 //! The session is a random token in the cookie `ks_session` (HttpOnly); only its SHA-256 is stored.
 
@@ -22,6 +24,7 @@ pub mod http;
 pub mod oidc;
 pub mod store;
 pub mod stripe;
+pub mod top;
 pub mod util;
 
 use serde_json::{Value, json};
@@ -181,7 +184,7 @@ impl<D: Db, H: Http, V: RsaVerify, R: Random> App<'_, D, H, V, R> {
         let res = answer(
             200,
             &json!({
-                "user": { "id": user.id, "plus": user.plus(), "plusSince": user.plus_since, "createdAt": user.created_at },
+                "user": { "id": user.id, "plus": user.plus(), "plusSince": user.plus_since, "createdAt": user.created_at, "nick": top::nick_of(self.db, &user.id).await? },
                 "plus": self.cfg.plus,
                 "price": { "amount": PRICE_AMOUNT, "currency": PRICE_CURRENCY },
             }),
@@ -362,6 +365,21 @@ impl<D: Db, H: Http, V: RsaVerify, R: Random> App<'_, D, H, V, R> {
         Ok(answer(200, &body))
     }
 
+    async fn top(&self, req: &Request) -> Result<Response> {
+        if req.method == "POST" {
+            let body = read_json(req, MAX_BODY)?;
+            let run = data::parse_run(body.get("run").unwrap_or(&Value::Null), self.now)?;
+            return Ok(answer(200, &top::submit(self.db, self.user(req).await?.as_ref(), &body, &run, self.now).await?));
+        }
+        let board = req.param("board").and_then(|b| top::parse_board(&b)).ok_or(Error::Http(400, "bad_board"))?;
+        Ok(answer(200, &top::list(self.db, &board, req.param("nick").as_deref()).await?))
+    }
+
+    async fn nick(&self, req: &Request) -> Result<Response> {
+        let body = read_json(req, MAX_BODY)?;
+        Ok(answer(200, &top::set_nick(self.db, self.user(req).await?.as_ref(), &body, self.now).await?))
+    }
+
     fn origin_allowed(&self, req: &Request) -> bool {
         req.header("origin").is_some_and(|o| self.cfg.allowed_origins.iter().any(|a| a == o))
     }
@@ -395,10 +413,10 @@ impl<D: Db, H: Http, V: RsaVerify, R: Random> App<'_, D, H, V, R> {
         // Called by the pages' script, with the session cookie.
         let pack_id = path.strip_prefix("/api/packs/").filter(|id| data::pack_id_ok(id));
         let allowed: &[&str] = match path {
-            "/auth/logout" | "/api/plus/checkout" => &["POST"],
+            "/auth/logout" | "/api/plus/checkout" | "/api/nick" => &["POST"],
             "/api/me" => &["GET", "DELETE"],
             "/api/plus/confirm" | "/api/stats" => &["GET"],
-            "/api/runs" | "/api/packs" | "/api/daily" => &["GET", "POST"],
+            "/api/runs" | "/api/packs" | "/api/daily" | "/api/top" => &["GET", "POST"],
             _ if pack_id.is_some() => &["GET", "PUT", "DELETE"],
             _ => return Err(Error::Http(404, "not_found")),
         };
@@ -428,6 +446,8 @@ impl<D: Db, H: Http, V: RsaVerify, R: Random> App<'_, D, H, V, R> {
             (_, "/api/stats") => self.stats(req).await,
             (_, "/api/packs") => self.packs(req).await,
             (_, "/api/daily") => self.daily(req).await,
+            (_, "/api/top") => self.top(req).await,
+            (_, "/api/nick") => self.nick(req).await,
             _ => self.pack(req, pack_id.unwrap_or_default()).await,
         }
     }

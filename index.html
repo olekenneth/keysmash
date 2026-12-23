@@ -26,6 +26,7 @@
       <span class="grow"></span>
       <button id="plus-btn" type="button" class="pill" hidden>Plus</button>
       <button id="account-btn" type="button" class="quiet" hidden></button>
+      <button id="top-btn" type="button" class="quiet" data-i18n="btn.top" hidden></button>
       <button id="stats-btn" type="button" class="quiet" data-i18n="btn.stats"></button>
       <button id="sound-btn" type="button" class="quiet" aria-pressed="false"></button>
       <button id="lang-btn" type="button" class="quiet" aria-label="Language"></button>
@@ -90,6 +91,7 @@
         <p id="res-best" class="best" hidden></p>
         <div id="res-tiles" class="tiles"></div>
         <p id="res-prev" class="muted"></p>
+        <p id="res-top" class="best" hidden></p>
         <h3 data-i18n="res.weak"></h3>
         <p id="res-weak"></p>
         <div id="res-keyboard" class="keyboard"></div>
@@ -98,6 +100,7 @@
         <div class="row">
           <button id="again-btn" type="button" class="primary" data-i18n="btn.again"></button>
           <button id="copy-btn" type="button" data-i18n="btn.copy"></button>
+          <button id="res-top-btn" type="button" data-i18n="btn.top" hidden></button>
           <button id="res-home-btn" type="button" data-i18n="btn.home"></button>
         </div>
         <p class="muted" data-i18n="res.again"></p>
@@ -124,6 +127,29 @@
         </div>
       </section>
 
+      <section id="top" class="screen" hidden>
+        <h2 data-i18n="top.title"></h2>
+        <form id="top-form" class="options" autocomplete="off">
+          <label><span data-i18n="top.board"></span><select id="top-board"></select></label>
+        </form>
+        <p id="top-note" class="muted"></p>
+        <div id="top-list"></div>
+        <h3 data-i18n="top.you"></h3>
+        <p id="top-nick"></p>
+        <form id="nick-form" autocomplete="off">
+          <label><span data-i18n="top.nick"></span><input id="nick-input" minlength="3" maxlength="16" required spellcheck="false" autocapitalize="none" /></label>
+          <div class="row">
+            <button type="submit" class="primary" data-i18n="btn.save"></button>
+            <button id="nick-remove" type="button" class="danger" data-i18n="top.remove" hidden></button>
+          </div>
+        </form>
+        <p class="muted" data-i18n="top.help"></p>
+        <p class="muted" data-i18n="top.fair"></p>
+        <div class="row">
+          <button id="top-home-btn" type="button" class="primary" data-i18n="btn.home"></button>
+        </div>
+      </section>
+
       <section id="plus" class="screen" hidden>
         <h2 data-i18n="plus.title"></h2>
         <p data-i18n="plus.lead"></p>
@@ -132,6 +158,7 @@
           <li data-i18n="plus.f2"></li>
           <li data-i18n="plus.f3"></li>
           <li data-i18n="plus.f4"></li>
+          <li data-i18n="plus.f5"></li>
         </ul>
         <p id="plus-state"></p>
         <div class="row">

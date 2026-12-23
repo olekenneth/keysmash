@@ -26,7 +26,7 @@ pub const DAY: i64 = 24 * 60 * MIN;
 pub const SITE: &str = "https://keysmash.no";
 pub const ISSUER: &str = "https://login.example";
 pub const WHSEC: &str = "whsec_test";
-const MIGRATION: &str = include_str!("../../../../migrations/0001_init.sql");
+const MIGRATIONS: [&str; 2] = [include_str!("../../../../migrations/0001_init.sql"), include_str!("../../../../migrations/0002_top.sql")];
 
 /// Nothing in the tests waits for anything, so a future is done when it is polled until it is.
 pub fn block_on<F: Future>(f: F) -> F::Output {
@@ -57,7 +57,9 @@ fn bind(params: &[Val]) -> Vec<rusqlite::types::Value> {
 impl Sqlite {
     fn new() -> Sqlite {
         let c = rusqlite::Connection::open_in_memory().unwrap();
-        c.execute_batch(MIGRATION).unwrap();
+        for m in MIGRATIONS {
+            c.execute_batch(m).unwrap();
+        }
         Sqlite(c)
     }
 

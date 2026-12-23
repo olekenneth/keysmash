@@ -6,6 +6,7 @@ import { LAYOUTS, stages, stageAt } from "../js/layouts.js";
 import { WORDS } from "../js/data/words.js";
 import { CODE } from "../js/data/code.js";
 import { mergeKeys, keyTable, weakKeys, heat, isBest } from "../js/stats.js";
+import { boardKey, boardOf, nickOk } from "../js/top.js";
 import { createStore } from "../js/store.js";
 import { rainText, sprintText } from "../js/text.js";
 import { createRain, step, type } from "../js/engine.js";
@@ -146,4 +147,18 @@ test("the day's seed is the same for everyone", () => {
   assert.equal(dailySeed("2026-12-15"), 0xfa01ed9d);
   assert.notEqual(dailySeed("2026-12-22"), dailySeed("2026-12-23"));
   assert.equal(today(Date.UTC(2026, 11, 22, 23, 59)), "2026-12-22");
+});
+
+test("only what everybody plays alike has a top list", () => {
+  for (const [mode, variant] of [["keys", "qwerty-no"], ["words", "nb"], ["code", "rust"], ["sprint", "nb:120"], ["codesprint", "go:15"], ["daily", "2026-12-15"]]) {
+    assert.equal(boardKey(mode, variant), `${mode}:${variant}`);
+  }
+  // The server refuses the same ones (worker/crates/core/tests/api/top.rs).
+  for (const [mode, variant] of [["words", "en:zen"], ["weak", "qwerty"], ["pack", "text:My secret notes"], ["sprint", "en:45"], ["sprint", "en:060"], ["sprint", "javascript:60"], ["sprint", "en:60:x"], ["codesprint", "en:60"], ["daily", "today"], ["keys", "en"], ["keys", "toString"], ["nope", "en"]]) {
+    assert.equal(boardKey(mode, variant), null, `${mode} ${variant}`);
+  }
+  assert.equal(boardOf({ mode: "words", variant: "en", chars: 12 }), "words:en");
+  assert.equal(boardOf({ mode: "words", variant: "en", chars: 0 }), null);
+  assert.ok(["abc", "Ole-Kenneth_1", "Blåbærsyltetøy", " padded "].every(nickOk));
+  assert.ok(!["", "ab", "12345678901234567", "a b c", "<b>x</b>", "a.b.c"].some(nickOk));
 });

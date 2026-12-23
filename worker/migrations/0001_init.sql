@@ -1,6 +1,6 @@
 -- Accounts and Keysmash Plus for keysmash.no. Times are epoch milliseconds.
 --
--- What is NOT here: names, e-mail addresses, IP addresses. A user is a random id; the login provider gives a random
+-- What is NOT here: names, e-mail addresses, IP addresses (0002 adds one name: the nickname a player chose to show). A user is a random id; the login provider gives a random
 -- subject and nothing else. Card data and the e-mail address for the receipt are at Stripe only.
 
 CREATE TABLE users (

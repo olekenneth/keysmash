@@ -364,6 +364,7 @@ main {
   margin: 2rem 0 1.5rem;
 }
 .options label,
+#nick-form label,
 #pack-form label {
   display: flex;
   flex-direction: column;
@@ -385,6 +386,7 @@ main {
   color: var(--text);
 }
 .options select,
+#nick-form input,
 #pack-form input,
 #pack-form select,
 #pack-form textarea {
@@ -751,6 +753,35 @@ th.num {
   display: grid;
   gap: 0.875rem;
   margin: 1rem 0;
+}
+#nick-form {
+  display: grid;
+  gap: 0.875rem;
+  margin: 1rem 0;
+  max-width: 24rem;
+}
+#top-form {
+  margin: 1rem 0;
+}
+#top-list tr.me td {
+  color: var(--gold);
+  font-weight: 700;
+}
+#top-list td.gap {
+  color: var(--dim);
+  border-bottom: 0;
+}
+.badge {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.0625rem 0.4375rem;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  vertical-align: 0.0625rem;
 }
 
 #toast {

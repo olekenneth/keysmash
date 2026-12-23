@@ -306,6 +306,13 @@ async function withApi(page, { plus }) {
       return json(route, { plus: true });
     }
     if (key === "POST /auth/logout") return json(route, { ok: true });
+    if (key === "GET /api/top") {
+      const nick = url.searchParams.get("nick");
+      const rows = [{ rank: 1, nick: "Anna", plus: true, score: 900, wpm: 95, accuracy: 0.95 }, { rank: 2, nick: "<b>Bo</b>", plus: false, score: 300, wpm: 32, accuracy: 0.94 }];
+      return json(route, { board: url.searchParams.get("board"), rows, total: nick ? 73 : 2, me: nick ? { rank: 61, nick, plus: false, score: 100, wpm: 11, accuracy: 0.9 } : null });
+    }
+    if (key === "POST /api/top") return json(route, { board: "sprint:en:15", best: true, score: 100, rank: 61, total: 73 });
+    if (key === "POST /api/nick") return req.postDataJSON().nick === "Taken" ? json(route, { error: "nick_taken" }, 409) : json(route, { nick: req.postDataJSON().nick });
     return json(route, { error: "not_found" }, 404);
   });
   return seen;
@@ -398,6 +405,86 @@ await check("without Plus (a stand-in server): Plus modes lead to the offer, and
   assert.ok(seen.some((x) => x.key === "POST /api/plus/checkout"));
   assert.equal(seen.find((x) => x.key === "GET /api/plus/confirm").search, "?session=cs_test_1");
   assert.match(await page.locator("#toast").innerText(), /Welcome to Plus/);
+  assert.deepEqual(problems, []);
+  await close();
+});
+
+await check("top lists (a stand-in server): nothing is sent without a nickname; with one, runs go to the lists and the list reads as text", async () => {
+  const { page, ks, problems, close } = await open("?test=1");
+  const seen = await withApi(page, { plus: false });
+  const sprint = () =>
+    ks(() => {
+      keysmash.start("sprint", { seconds: 15, words: "en" });
+      return keysmash.autoplay({ ms: 20000, wpm: 60 });
+    });
+  let s = await sprint();
+  assert.equal(s.screen, "results");
+  await page.waitForTimeout(200);
+  assert.deepEqual(seen, [], "no nickname, no calls");
+  assert.equal(await page.locator("#res-top").isVisible(), false);
+
+  // from the result to the list the run belongs on
+  await page.locator("#res-top-btn").click();
+  await page.waitForFunction(() => keysmash.state().top?.state === "ok");
+  s = await ks(() => keysmash.state());
+  assert.equal(s.top.board, "sprint:en:15");
+  assert.deepEqual(s.top.rows.map((r) => r.nick), ["Anna", "<b>Bo</b>"]);
+  assert.equal(s.top.nick, null);
+  assert.equal(seen.at(-1).search, "?board=sprint%3Aen%3A15");
+  let text = await ks(() => keysmash.text());
+  assert.match(text, /screen: top/);
+  assert.match(text, /1 Anna Plus 900 95 95%/);
+  assert.match(text, /2 <b>Bo<\/b> 300 32 94%/, "a nickname is text, never markup");
+  assert.match(text, /You are not on the lists/);
+  assert.equal(await page.locator("#top-list b").count(), 0);
+
+  // a name that is taken, then one that is free: the browser makes its key, and its bests follow
+  await page.locator("#nick-input").fill("Taken");
+  await page.locator("#nick-form button[type=submit]").click();
+  await page.waitForFunction(() => document.getElementById("toast").innerText.includes("taken"));
+  assert.equal((await ks(() => keysmash.state())).top.nick, null);
+  await page.locator("#nick-input").fill("Tester");
+  await page.locator("#nick-form button[type=submit]").click();
+  await page.waitForFunction(() => keysmash.state().top?.nick === "Tester" && keysmash.state().top.me);
+  const named = seen.filter((x) => x.key === "POST /api/nick").at(-1).body;
+  assert.equal(named.nick, "Tester");
+  assert.match(named.key, /^[0-9a-f]{48}$/);
+  const sent = seen.find((x) => x.key === "POST /api/top").body;
+  assert.equal(sent.key, named.key);
+  assert.deepEqual(Object.keys(sent.run).sort(), ["accuracy", "chars", "durationMs", "layout", "level", "mode", "score", "variant", "wpm"]);
+  assert.equal(`${sent.run.mode}:${sent.run.variant}`, "sprint:en:15");
+  text = await ks(() => keysmash.text());
+  assert.match(text, /You play as Tester\. You are number 61 of 73 with 100 points/);
+  assert.match(text, /61 Tester 100 11 90%/);
+  assert.equal(await page.locator("#top-list tr.me").count(), 1);
+  assert.match(seen.at(-1).search, /nick=Tester/);
+
+  // the next run says where it put the player
+  const before = seen.filter((x) => x.key === "POST /api/top").length;
+  await sprint();
+  await page.waitForFunction(() => keysmash.state().rank);
+  assert.equal(seen.filter((x) => x.key === "POST /api/top").length, before + 1);
+  assert.match(await ks(() => keysmash.text()), /Top list: number 61 of 73 with a new best/);
+  // practice has no list
+  await ks(() => {
+    keysmash.start("words", { zen: true });
+    keysmash.type(" ");
+    keysmash.autoplay({ ms: 5000, wpm: 40 });
+    document.getElementById("logo").click();
+    document.getElementById("quit-btn").click();
+  });
+  assert.equal((await ks(() => keysmash.state())).screen, "results");
+  assert.equal(await page.locator("#res-top-btn").isVisible(), false);
+  assert.equal(seen.filter((x) => x.key === "POST /api/top").length, before + 1);
+
+  // another list by its key, and off the lists again
+  await ks(() => keysmash.top("words:nb"));
+  await page.waitForFunction(() => keysmash.state().top?.state === "ok");
+  assert.equal((await ks(() => keysmash.state())).top.board, "words:nb");
+  page.once("dialog", (d) => d.accept());
+  await page.locator("#nick-remove").click();
+  await page.waitForFunction(() => keysmash.state().top?.nick === null && keysmash.state().top.state === "ok");
+  assert.deepEqual(seen.filter((x) => x.key === "POST /api/nick").at(-1).body, { key: named.key, nick: null });
   assert.deepEqual(problems, []);
   await close();
 });
