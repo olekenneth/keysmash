@@ -90,6 +90,7 @@
       <section id="results" class="screen" hidden>
         <h2 id="res-title"></h2>
         <p id="res-best" class="best" hidden></p>
+        <p id="res-duel" class="best duel" hidden></p>
         <div id="res-tiles" class="tiles"></div>
         <p id="res-prev" class="muted"></p>
         <div id="res-board" class="board" hidden>
@@ -108,6 +109,7 @@
         <p id="res-upsell" class="upsell" hidden></p>
         <div class="row">
           <button id="again-btn" type="button" class="primary" data-i18n="btn.again"></button>
+          <button id="duel-btn" type="button" class="pill" hidden></button>
           <button id="copy-btn" type="button" data-i18n="btn.copy"></button>
           <button id="res-home-btn" type="button" data-i18n="btn.home"></button>
         </div>
@@ -132,6 +134,18 @@
         <div class="row">
           <button id="stats-home-btn" type="button" class="primary" data-i18n="btn.home"></button>
           <button id="clear-btn" type="button" data-i18n="btn.clear"></button>
+        </div>
+      </section>
+
+      <section id="duel" class="screen" hidden>
+        <h2 data-i18n="duel.title"></h2>
+        <p id="duel-who" class="best"></p>
+        <p id="duel-what"></p>
+        <div id="duel-tiles" class="tiles"></div>
+        <p class="muted" data-i18n="duel.same"></p>
+        <div class="row">
+          <button id="duel-go-btn" type="button" class="primary" data-i18n="duel.go"></button>
+          <button id="duel-home-btn" type="button" data-i18n="btn.home"></button>
         </div>
       </section>
 

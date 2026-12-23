@@ -1272,6 +1272,28 @@ th.num {
     box-shadow: 0 0 1.5rem color-mix(in srgb, var(--gold) 70%, transparent);
   }
 }
+/* The outcome of a duel is stamped on like a personal best; a loss is no gold. */
+.best.duel {
+  margin: 0.375rem 0.5rem 0 0;
+}
+.best.duel[data-outcome="lost"] {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--danger);
+}
+#res-duel:not([hidden]) {
+  animation: stamp 0.55s cubic-bezier(0.3, 1.6, 0.5, 1) 0.5s both;
+}
+#duel:not([hidden]) #duel-who {
+  animation: stamp 0.55s cubic-bezier(0.3, 1.6, 0.5, 1) 0.15s both;
+}
+#duel:not([hidden]) .tile {
+  animation: tile-in 0.4s cubic-bezier(0.3, 1.5, 0.5, 1) 0.3s both;
+}
+#duel-what {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
 /* The button that keeps a place on the list breathes, so it is seen. */
 #res-board-cta:not([hidden]) {
   animation:

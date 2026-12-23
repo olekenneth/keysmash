@@ -32,6 +32,8 @@ The first version was written by hand and [shown on Hacker News](https://news.yc
 - **Daily**: the same 60 seconds for everyone, new every day.
 - **Practice**: any falling mode without lives and without speeding up.
 
+Every screen has its own address (`#top/sprint:en:60`, `#stats`, `#play/words:nb`), and a result in a typing test can be sent as a **duel**: a link to exactly the same text, with your score to beat. The link holds everything; no server is asked. (The falling modes have no duels: what falls next there also depends on the width of the board and the pace of the player.)
+
 Type five words in a row without a single wrong key and a meter of light along the edges of the board has filled: the edges flare, sparks fly up them and a line of praise shows at the top, out of the way of what you are reading. The meter fills again towards 10, 20, 30, 50, 75 and 100.
 
 Everything that falls is a keycap in the colour of the finger that types it, and a keyboard under the board lights up the next key (both can be turned off). Also: a mute button and a volume control, four themes (`?theme=matrix` still works), English and Norwegian, statistics and personal bests kept in your browser, and top lists: every result is shown against the top of its list, and an account with a nickname puts you on it.

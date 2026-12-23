@@ -21,10 +21,13 @@ import { api, dailySeed, today } from "./api.js";
 import { t, setLang, getLang, translate } from "./i18n.js";
 import { PLUS, TOP_AFTER_RUN } from "./config.js";
 import { boardKey, boardOf, nickOk, place, miniList } from "./top.js";
+import { playOptions, duelLink, duelOk, parseDuel, parseLink } from "./link.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const params = new URLSearchParams(location.search);
+// What the address asked for when the page was opened: a screen, a mode or a duel (link.js). Read before anything is shown.
+const landing = location.hash;
 
 // ?test=1: the clock stands still until keysmash.step(ms) moves it, and there is no sound.
 const TEST = params.has("test");
@@ -59,6 +62,7 @@ let me = { available: false, user: null, plus: "off" };
 let daily = null; // { day, seed, streak?, best?, done? }
 let cloudKeys = null; // per-key totals from the account (Plus), for the current layout
 let editingPack = null;
+let challenge = null; // the duel in the address, while it is offered on its own screen (link.js: parseDuel)
 let top = { board: null, rows: [], total: 0, me: null, would: null, mine: null, state: "idle" }; // the top list on the screen; state: idle | loading | ok | error
 
 // Old links: ?theme=matrix still chooses the theme. A theme that no longer exists becomes the default.
@@ -95,6 +99,38 @@ function show(screen) {
   for (const el of document.querySelectorAll(".screen")) el.hidden = el.id !== screen;
   if (screen !== "play") $("kb").blur();
   if (screen === "home") renderHome();
+  syncAddress();
+}
+
+/** The part of the address after "#" that leads back to what is on the screen now. */
+function addressOf() {
+  if (game.screen === "top" && top.board) return `#top/${top.board}`;
+  if (game.screen === "stats" || game.screen === "plus") return `#${game.screen}`;
+  if (game.screen === "duel" && challenge) return duelLink(challenge);
+  if (game.screen === "play" || game.screen === "results") {
+    if (game.opts?.duel) return duelLink(game.opts.duel);
+    const key = boardKey(game.mode, game.meta?.variant);
+    return key ? `#play/${key}` : "";
+  }
+  return "";
+}
+
+/** Keeps the address in step with the screen, so that what is copied from the address bar is a link to it. */
+function syncAddress() {
+  const want = location.pathname + location.search + addressOf();
+  if (want !== location.pathname + location.search + location.hash) history.replaceState(null, "", want);
+}
+
+/** Goes where the address says: a top list, the statistics, a mode ready to play, or a duel. Returns whether it led anywhere. */
+function openLink(hash = location.hash) {
+  const { screen, arg } = parseLink(hash);
+  if (screen === "top" && accountsShown()) showTop(asBoard(arg));
+  else if (screen === "stats") showStats();
+  else if (screen === "plus" && accountsShown()) showPlus();
+  else if (screen === "play" && playOptions(arg)) begin(playOptions(arg).mode, playOptions(arg).options);
+  else if (screen === "duel") showDuel(parseDuel(hash));
+  else return false;
+  return true;
 }
 
 let toastTimer = 0;
@@ -196,7 +232,8 @@ function newSeed() {
 function build(modeId, o) {
   const s = store.settings;
   const seed = (o.seed ?? newSeed()) >>> 0;
-  const meta = { mode: modeId, layout: s.layout, seed, variant: "" };
+  const layout = LAYOUTS[o.layout] ? o.layout : s.layout;
+  const meta = { mode: modeId, layout, seed, variant: "" };
   const seconds = o.seconds ?? s.sprintSeconds;
   const lang = WORDS[o.words ?? s.words] ? (o.words ?? s.words) : "en";
   const code = CODE[o.code ?? s.code] ? (o.code ?? s.code) : DEFAULT_CODE;
@@ -205,8 +242,8 @@ function build(modeId, o) {
   let sprint = null;
   switch (modeId) {
     case "keys":
-      rain = { kind: "keys", next: keysSource(s.layout) };
-      meta.variant = s.layout;
+      rain = { kind: "keys", next: keysSource(layout) };
+      meta.variant = layout;
       break;
     case "words":
       rain = { kind: "words", next: wordsSource(WORDS[lang]) };
@@ -281,7 +318,7 @@ function begin(modeId, o = {}) {
   show("play");
   $("sprint").hidden = !built.sprint;
   renderer.reset();
-  renderer.setLayout(store.settings.layout);
+  renderer.setLayout(built.meta.layout);
   game.rain = built.rain ? createRain({ ...built.rain, cols: 24 }) : null;
   game.sprint = built.sprint ? createSprint(built.sprint) : null;
   buildHud(); // before the board is measured: the HUD takes its share of the height
@@ -540,7 +577,8 @@ function finish() {
   const run = game.rain ? summary(game.rain, meta) : sprintSummary(game.sprint, meta);
   let record = false;
   let previous = store.best(run);
-  if (run.chars > 0) ({ record, previous } = store.addRun(run));
+  // A duel can be played again and again on the same text: it is no personal best.
+  if (run.chars > 0) ({ record, previous } = store.addRun(run, { best: !game.opts?.duel }));
   game.last = { run, record, previous };
   if (run.chars > 0) track("finish", { mode: run.mode, level: run.level, wpm: band(run.wpm, 10), accuracy: band(run.accuracy * 100, 5), seconds: band(run.durationMs / 1000, 30) });
   if (run.chars > 0 && hasPlus()) {
@@ -557,7 +595,8 @@ function finish() {
     }
   }
   if (game.mode === "daily" && daily) daily.done = true;
-  const board = accountsShown() ? boardOf(run) : null;
+  // A duel is played on a text that is known beforehand: it is between the two, and stays off the lists.
+  const board = accountsShown() && !game.opts?.duel ? boardOf(run) : null;
   if (board) {
     // The run goes to its list when the player is on the lists, and the top of the list is shown with the result.
     const last = game.last;
@@ -570,7 +609,9 @@ function finish() {
       if (game.last === last && game.screen === "results") paintBoard(true);
     });
   }
-  if (record && previous) audio.record();
+  const duel = game.opts?.duel;
+  if (duel && run.chars > 0) game.last.duel = { ...duel, mine: run.score, outcome: run.score > duel.score ? "won" : run.score < duel.score ? "lost" : "draw" };
+  if ((record && previous) || game.last.duel?.outcome === "won") audio.record();
   else audio.over();
   if (TEST) showResults();
   else setTimeout(showResults, game.rain ? 900 : 350);
@@ -604,6 +645,14 @@ function showResults() {
   $("res-title").textContent = game.sprint ? (game.sprint.time >= game.sprint.durationMs ? t("res.time") : t("res.done")) : game.rain?.zen ? t("res.done") : t("res.over");
   $("res-best").hidden = !(record && run.chars > 0);
   $("res-best").textContent = `★ ${t("res.best")}`;
+  const duel = game.last.duel;
+  $("res-duel").hidden = !duel;
+  if (duel) {
+    $("res-duel").dataset.outcome = duel.outcome;
+    $("res-duel").textContent = `⚔ ${t(`duel.${duel.outcome}${duel.name ? "Name" : ""}`, { name: duel.name ?? "", mine: duel.mine, theirs: duel.score })}`;
+  }
+  $("duel-btn").hidden = !duelOk(boardOf(run));
+  $("duel-btn").textContent = t(duel ? "duel.rematch" : "duel.challenge");
   const list = [
     [t("hud.score"), String(run.score)],
     [t("hud.wpm"), String(Math.round(run.wpm))],
@@ -666,6 +715,70 @@ function countUp(el, to) {
   };
   el.textContent = "0";
   requestAnimationFrame(tick);
+}
+
+// ---------------------------------------------------------------- duels
+
+/** A duel that came in a link: who challenges, on what, and the score to beat. */
+function showDuel(d) {
+  if (!d) {
+    toast(t("duel.bad"));
+    return show("home");
+  }
+  // The day's challenge is that day's only.
+  if (d.mode === "daily" && d.options.day !== (daily?.day ?? today())) {
+    toast(t("duel.expired"));
+    return show("home");
+  }
+  challenge = d;
+  $("duel-who").textContent = d.name ? t("duel.fromName", { name: d.name }) : t("duel.from");
+  $("duel-what").textContent = boardName(d.board);
+  tiles($("duel-tiles"), [
+    [t("duel.beat"), String(d.score)],
+    [t("hud.wpm"), String(d.wpm)],
+  ]);
+  show("duel");
+}
+
+/** Starts the run of a duel: the same seed, so the same text, as the one who sent it had. */
+function acceptDuel() {
+  const d = challenge;
+  if (!d) return;
+  const { board, seed, score, wpm: speed, name } = d;
+  begin(d.mode, { ...d.options, seed, duel: { board, seed, score, wpm: speed, name } });
+}
+
+/** The link that challenges somebody to the run just played: the same text, and this score to beat. */
+function challengeLink() {
+  const { run } = game.last;
+  // A duel that was lost is sent back with the score still to beat; the name follows the higher score.
+  const d = game.last.duel;
+  const theirs = d && d.outcome === "lost";
+  const hash = duelLink({
+    board: boardOf(run),
+    seed: game.meta.seed,
+    score: theirs ? d.score : run.score,
+    wpm: theirs ? d.wpm : run.wpm,
+    name: theirs ? d.name : myNick(),
+  });
+  return `${location.origin}${location.pathname}${hash}`;
+}
+
+async function sendChallenge() {
+  const url = challengeLink();
+  const text = t("duel.share", { score: game.last.run.score, mode: modeName(game.last.run) });
+  track("duel-send", { mode: game.last.run.mode });
+  try {
+    // A phone has its own sheet for sending things; everything else gets the link on the clipboard.
+    if (navigator.share && matchMedia("(pointer: coarse)").matches) await navigator.share({ text, url });
+    else {
+      await navigator.clipboard.writeText(`${text} ${url}`);
+      toast(t("duel.copied"), 5000);
+    }
+  } catch (e) {
+    if (e?.name !== "AbortError") toast(url, 10000);
+  }
+  game.last.link = url;
 }
 
 function shareText() {
@@ -1042,6 +1155,9 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && game.screen !== "home") {
     e.preventDefault();
     show("home");
+  } else if (game.screen === "duel" && e.key === "Enter") {
+    e.preventDefault();
+    acceptDuel();
   } else if (game.screen === "results" && e.key === "Enter") {
     e.preventDefault();
     begin(game.mode, game.opts);
@@ -1100,6 +1216,9 @@ on("stats-home-btn", () => show("home"));
 on("plus-home-btn", () => show("home"));
 on("packs-home-btn", () => show("home"));
 on("top-home-btn", () => show("home"));
+on("duel-home-btn", () => show("home"));
+on("duel-go-btn", acceptDuel);
+on("duel-btn", sendChallenge);
 on("top-btn", () => {
   if (game.phase === "running") pause();
   showTop();
@@ -1277,7 +1396,7 @@ function frame(now) {
 // ---------------------------------------------------------------- for programs and language models
 
 function snapshot() {
-  const base = { screen: game.screen, phase: game.phase, mode: game.mode, variant: game.meta?.variant ?? null, seed: game.meta?.seed ?? null, test: TEST, shout: lastShout, meter: game.rain || game.sprint ? streakMeter((game.rain ?? game.sprint).words) : null };
+  const base = { address: location.hash, screen: game.screen, phase: game.phase, mode: game.mode, variant: game.meta?.variant ?? null, seed: game.meta?.seed ?? null, test: TEST, shout: lastShout, meter: game.rain || game.sprint ? streakMeter((game.rain ?? game.sprint).words) : null };
   if (game.screen === "play" && game.rain) {
     const s = game.rain;
     const low = lowest(s);
@@ -1319,7 +1438,7 @@ function snapshot() {
     };
   }
   const lists = game.screen === "top" ? { top: { ...top, nick: myNick() } } : {};
-  return { ...base, result: game.last?.run ?? null, record: game.last?.record ?? null, rank: game.last?.top ?? null, board: game.last?.board ?? null, ...lists };
+  return { ...base, result: game.last?.run ?? null, record: game.last?.record ?? null, rank: game.last?.top ?? null, board: game.last?.board ?? null, duel: game.last?.duel ?? (game.screen === "duel" ? challenge : null), link: game.last?.link ?? null, ...lists };
 }
 
 const HELP = `keysmash: play and check the game without looking at the screen.
@@ -1332,6 +1451,9 @@ Open the page with ?test=1 to stop the clock (time only moves with step()) and s
   keysmash.text()                  the same as text: what a person would see
   keysmash.autoplay({ ms, wpm, errorRate })   a simulated player for that much game time (test mode); returns state()
   keysmash.top(board)              opens a top list ("sprint:en:60", "words:nb", "daily:2026-12-23"; none: the day's challenge); state().top has its rows
+  keysmash.open("#duel?...")       goes where an address leads: "#top/words:nb", "#stats", "#play/sprint:en:60", or a duel (state().duel; start it with accept())
+  keysmash.accept()                takes the duel on the screen: the same seed and text as the one who sent it
+  keysmash.challenge()             after a run: the link that challenges somebody to the same run
   keysmash.pause() / resume() / home() / results()
 Every call returns the new state (text() returns a string).`;
 
@@ -1393,6 +1515,15 @@ window.keysmash = {
     showTop(asBoard(board));
     return snapshot();
   },
+  open(hash) {
+    if (!openLink(String(hash))) show("home");
+    return snapshot();
+  },
+  accept() {
+    acceptDuel();
+    return snapshot();
+  },
+  challenge: () => (game.last && duelOk(boardOf(game.last.run)) ? challengeLink() : null),
   results: () => game.last,
   state: snapshot,
   text: describe,
@@ -1404,4 +1535,12 @@ applyTheme();
 applyLang();
 show("home");
 requestAnimationFrame(frame);
-loadAccount().then(afterReturn);
+loadAccount()
+  .then(afterReturn)
+  .then(() => {
+    // A link to a screen, a mode or a duel; a login that came back has already gone where it was going.
+    if (landing && game.screen === "home") openLink(landing);
+  });
+window.addEventListener("hashchange", () => {
+  if (location.hash !== addressOf() && !(game.screen === "play" && game.phase === "running")) openLink() || show("home");
+});

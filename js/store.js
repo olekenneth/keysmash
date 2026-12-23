@@ -64,8 +64,11 @@ export function createStore(storage) {
     keys: (layout) => read(`keys.${layout}`, {}),
     best: (run) => read("best", {})[bestKey(run)] ?? null,
     bests: () => read("best", {}),
-    /** Stores a finished run. Returns whether it was a personal best, and the best before it. */
-    addRun(run) {
+    /**
+     * Stores a finished run. Returns whether it was a personal best, and the best before it. With `best: false` the
+     * run is remembered but cannot be a best: it was played on a text that was known beforehand (a duel).
+     */
+    addRun(run, { best: counts = true } = {}) {
       const { keys, ...light } = run;
       const runs = read("runs", []);
       runs.unshift(light);
@@ -73,7 +76,7 @@ export function createStore(storage) {
       write(`keys.${run.layout}`, mergeKeys(read(`keys.${run.layout}`, {}), keys));
       const best = read("best", {});
       const previous = best[bestKey(run)] ?? null;
-      const record = isBest(run, previous);
+      const record = counts && isBest(run, previous);
       if (record) {
         best[bestKey(run)] = light;
         write("best", best);

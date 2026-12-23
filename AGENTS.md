@@ -31,6 +31,8 @@ repeatable run. Then, from the console or `page.evaluate`:
 | `keysmash.text()` | The same as text: the board drawn with characters, or the visible text of a menu or result screen |
 | `keysmash.autoplay({ ms, wpm, errorRate })` | A simulated player for that much game time |
 | `keysmash.top(board)` | Opens a top list (`"sprint:en:60"`, `"words:nb"`, `"daily:2026-12-23"`; none: the day's challenge). `state().top` has `{ board, rows, total, me, nick, would, mine, state }` once `state` is `"ok"` (`mine` is the browser's own best there, `would` the place it would get when it is not stored). After a run that has a list, `state().board` is the top of it as the results screen shows it: `{ board, state, rows, rank, total, saved, note, cta }` |
+| `keysmash.open("#...")` | Goes where an address leads: `#top/words:nb`, `#stats`, `#plus`, `#play/sprint:en:60` (a mode with its options), `#duel?m=…&s=…&p=…&w=…` (a duel). `state().address` is the address of what is on the screen |
+| `keysmash.challenge()`, `accept()` | After a sprint, a code sprint or the daily: the link that challenges somebody to the same text (same seed, the score to beat); null after anything else. On the duel screen: takes it. `state().duel` has the score to beat and, after the run, `mine` and `outcome` (`won`, `lost`, `draw`) |
 | `keysmash.pause()`, `resume()`, `home()`, `results()` | As named |
 
 Every call returns the new state. A typical check:

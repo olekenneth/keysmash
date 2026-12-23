@@ -205,6 +205,109 @@ await check("a streak of flawless words is praised over the board, in the sprint
   await close();
 });
 
+await check("the address follows the screen, and a result becomes a duel: a link to the same run with the score to beat", async () => {
+  const { page, ks, problems, close } = await open("?test=1");
+  const calls = [];
+  page.on("request", (r) => new URL(r.url()).host === new URL(base).host && /\/(api|auth)\//.test(new URL(r.url()).pathname) && calls.push(new URL(r.url()).pathname));
+  // every screen has its address, and the address leads to the screen
+  assert.equal((await ks(() => keysmash.state())).address, "");
+  await page.locator("#stats-btn").click();
+  assert.equal((await ks(() => keysmash.state())).address, "#stats");
+  let s = await ks(() => keysmash.open("#top/words:nb"));
+  assert.deepEqual([s.screen, s.address, s.top.board], ["top", "#top/words:nb", "words:nb"]);
+  s = await ks(() => keysmash.open("#play/sprint:nb:15"));
+  assert.deepEqual([s.screen, s.mode, s.variant, s.address], ["play", "sprint", "nb:15", "#play/sprint:nb:15"]);
+  s = await ks(() => keysmash.open("#play/pack:text:x"));
+  assert.deepEqual([s.screen, s.address], ["home", ""]);
+  // also in a tab that is opened on it
+  const fresh = await open("?test=1#play/keys:dvorak");
+  await fresh.page.waitForFunction(() => keysmash.state().screen === "play");
+  s = await fresh.ks(() => keysmash.state());
+  assert.deepEqual([s.mode, s.variant, s.phase, s.address], ["keys", "dvorak", "ready", "#play/keys:dvorak"]);
+  await fresh.close();
+  // the rest of the address stays as it was
+  const themed = await open("?test=1&theme=matrix#stats");
+  await themed.page.waitForFunction(() => keysmash.state().screen === "stats");
+  assert.equal(await themed.page.evaluate(() => location.search + location.hash), "?test=1&theme=matrix#stats");
+  await themed.ks(() => keysmash.home());
+  assert.equal(await themed.page.evaluate(() => location.search + location.hash), "?test=1&theme=matrix");
+  await themed.close();
+
+  // a run, and the link that challenges somebody to it
+  s = await ks(() => {
+    keysmash.start("sprint", { seconds: 15, words: "en" });
+    const text = keysmash.state().upcoming;
+    return { text, ...keysmash.autoplay({ ms: 16000, wpm: 50 }) };
+  });
+  const first = { seed: s.seed, score: s.result.score, wpm: Math.round(s.result.wpm), text: s.text };
+  assert.equal(s.address, "#play/sprint:en:15");
+  assert.match(await ks(() => keysmash.text()), /\[Challenge a friend\]/);
+  const link = await ks(() => keysmash.challenge());
+  assert.equal(new URL(link).hash, `#duel?m=sprint%3Aen%3A15&s=${first.seed}&p=${first.score}&w=${first.wpm}`);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.locator("#duel-btn").click();
+  await page.waitForFunction(() => document.getElementById("toast").innerText.includes("copied"));
+  assert.ok((await page.evaluate(() => navigator.clipboard.readText())).endsWith(link));
+  await close();
+
+  // the one who gets it: the same text, and the score to beat
+  const other = await open(`?test=1${new URL(link).hash}&n=Anna`);
+  other.page.on("request", (r) => new URL(r.url()).host === new URL(base).host && /\/(api|auth)\//.test(new URL(r.url()).pathname) && calls.push(new URL(r.url()).pathname));
+  await other.page.waitForFunction(() => keysmash.state().screen === "duel");
+  let text = await other.ks(() => keysmash.text());
+  assert.match(text, /Anna challenges you to a duel!/);
+  assert.match(text, /Sprint · English · 15 s/);
+  assert.match(text, new RegExp(`SCORE TO BEAT ${first.score}`, "i"));
+  assert.match(text, /\[Take the duel\]/);
+  await other.page.keyboard.press("Enter");
+  s = await other.ks(() => keysmash.state());
+  assert.deepEqual([s.screen, s.seed, s.variant, s.upcoming], ["play", first.seed, "en:15", first.text]);
+  s = await other.ks(() => keysmash.autoplay({ ms: 16000, wpm: 30 }));
+  assert.deepEqual([s.screen, s.duel.outcome, s.duel.score, s.duel.mine < first.score], ["results", "lost", first.score, true]);
+  assert.match(await other.ks(() => keysmash.text()), new RegExp(`Anna is still ahead: ${s.duel.mine} against ${first.score}`));
+  // sent back after a loss, it is still Anna's score to beat
+  assert.equal(new URL(await other.ks(() => keysmash.challenge())).hash, `${new URL(link).hash}&n=Anna`);
+  // Enter tries the same run again
+  await other.page.keyboard.press("Enter");
+  s = await other.ks(() => keysmash.state());
+  assert.deepEqual([s.seed, s.upcoming], [first.seed, first.text]);
+  s = await other.ks(() => keysmash.autoplay({ ms: 16000, wpm: 80 }));
+  assert.equal(s.duel.outcome, "won");
+  assert.match(await other.ks(() => keysmash.text()), new RegExp(`You beat Anna: ${s.duel.mine} against ${first.score}!`));
+  assert.match(await other.ks(() => keysmash.text()), /\[Send it back\]/);
+  assert.equal(new URL(await other.ks(() => keysmash.challenge())).hash, `#duel?m=sprint%3Aen%3A15&s=${first.seed}&p=${s.duel.mine}&w=${Math.round(s.result.wpm)}`);
+  assert.equal(s.board, null, "a duel is not on the lists");
+  assert.equal(await other.page.locator("#res-board").isVisible(), false);
+  // a link that is no duel, and a name that is markup
+  s = await other.ks(() => keysmash.open("#duel?m=pack:text:x&s=1&p=1&w=1"));
+  assert.equal(s.screen, "home");
+  assert.match(await other.page.locator("#toast").innerText(), /not a duel/);
+  for (const bad of ["#duel?m=words:nb&s=5&p=100&w=20", "#duel?m=daily:2020-01-01&s=5&p=100&w=20", "#nonsense/x"]) {
+    assert.equal((await other.ks((h) => keysmash.open(h), bad)).screen, "home", bad);
+  }
+  await other.ks(() => keysmash.open("#duel?m=codesprint:rust:30&s=5&p=100&w=20&n=%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E"));
+  text = await other.ks(() => keysmash.text());
+  assert.match(text, /You are challenged to a duel!/);
+  assert.match(text, /Code sprint · Rust · 30 s/);
+  assert.equal(await other.page.locator("#duel img").count(), 0);
+  s = await other.ks(() => keysmash.accept());
+  assert.deepEqual([s.mode, s.variant, s.seed, s.time], ["codesprint", "rust:30", 5, 0]);
+  // a duel is no personal best (the text is known), and the rain has no duels: there the seed does not decide everything
+  assert.equal(await other.ks(() => JSON.parse(localStorage.getItem("keysmash.best") ?? "{}")["sprint:en:15"] ?? null), null);
+  s = await other.ks(() => {
+    keysmash.start("words");
+    keysmash.type(" ");
+    keysmash.autoplay({ ms: 5000, wpm: 40 });
+    return keysmash.step(300000);
+  });
+  assert.equal(s.screen, "results");
+  assert.equal(await other.page.locator("#duel-btn").isVisible(), false);
+  assert.equal(await other.ks(() => keysmash.challenge()), null);
+  assert.deepEqual(calls.filter((c) => c !== "/api/top"), [], "a duel asks the server nothing");
+  assert.deepEqual([...problems, ...other.problems], []);
+  await other.close();
+});
+
 await check("sprint: wrong keys show, Backspace fixes, time runs out", async () => {
   const { page, ks, problems, close } = await open();
   let s = await ks(() => keysmash.start("sprint", { seconds: 15 }));

@@ -8,6 +8,7 @@ import { CODE } from "../js/data/code.js";
 import { mergeKeys, keyTable, weakKeys, heat, isBest } from "../js/stats.js";
 import { boardKey, boardOf, nickOk, place, miniList } from "../js/top.js";
 import { createStore } from "../js/store.js";
+import { playOptions, duelLink, duelOk, parseDuel, parseLink } from "../js/link.js";
 import { rainText, sprintText } from "../js/text.js";
 import { createRain, step, type } from "../js/engine.js";
 import { createSprint, sprintType } from "../js/sprint.js";
@@ -117,6 +118,9 @@ test("the store keeps settings, runs, key totals and bests", () => {
   again.clear();
   assert.equal(again.runs().length, 0);
   assert.equal(again.best(run), null);
+  // a run on a text that was known beforehand (a duel) is remembered, but is no best
+  assert.deepEqual(again.addRun({ ...run, score: 99 }, { best: false }), { record: false, previous: null });
+  assert.deepEqual([again.runs().length, again.best(run)], [1, null]);
   // Settings saved for a layout that no longer exists fall back.
   data.set("keysmash.settings", JSON.stringify({ layout: "gone" }));
   assert.equal(createStore(storage).settings.layout, "qwerty");
@@ -185,4 +189,28 @@ test("a result is placed on a list behind those who have its score, and the few 
   assert.equal(p.rows.length, 8);
   p = place(rows, { nick: "p5", score: 5 }, { rank: 61, complete: false });
   assert.deepEqual([p.rank, p.inside, p.rows.length], [61, false, 7]);
+});
+
+test("an address leads to a screen, a mode with its options, or a duel", () => {
+  assert.deepEqual(parseLink("#top/sprint:en:60"), { screen: "top", arg: "sprint:en:60" });
+  assert.deepEqual(parseLink("#top/sprint%3Aen%3A60"), { screen: "top", arg: "sprint:en:60" });
+  assert.deepEqual([parseLink("#stats"), parseLink(""), parseLink("#duel?m=x")], [{ screen: "stats", arg: "" }, { screen: "", arg: "" }, { screen: "duel", arg: "" }]);
+  assert.deepEqual(playOptions("sprint:nb:60"), { mode: "sprint", options: { words: "nb", seconds: 60 } });
+  assert.deepEqual(playOptions("codesprint:rust:15"), { mode: "codesprint", options: { code: "rust", seconds: 15 } });
+  assert.deepEqual([playOptions("keys:dvorak").options, playOptions("words:en").options, playOptions("code:go").options], [{ layout: "dvorak" }, { words: "en" }, { code: "go" }]);
+  assert.deepEqual(playOptions("daily:2026-12-23"), { mode: "daily", options: { day: "2026-12-23" } });
+  assert.deepEqual(["pack:text:x", "words:en:zen", "sprint:en:45", "weak:qwerty", "", undefined].map(playOptions), [null, null, null, null, null, null]);
+
+  const link = duelLink({ board: "sprint:nb:60", seed: 4000000000, score: 612.4, wpm: 64.3, name: "Blåbær_1" });
+  assert.equal(link, "#duel?m=sprint%3Anb%3A60&s=4000000000&p=612&w=64&n=Bl%C3%A5b%C3%A6r_1");
+  assert.deepEqual(parseDuel(link), { board: "sprint:nb:60", mode: "sprint", options: { words: "nb", seconds: 60 }, seed: 4000000000, score: 612, wpm: 64, name: "Blåbær_1" });
+  // only where the seed alone decides the text: in the rain two players would not get the same run
+  assert.deepEqual(["sprint:en:60", "codesprint:go:30", "daily:2026-12-23", "words:en", "keys:qwerty", "code:rust", "pack:text:x", ""].map(duelOk), [true, true, true, false, false, false, false, false]);
+  assert.equal(parseDuel(duelLink({ board: "words:en", seed: 7, score: 9000, wpm: 51, name: null })), null);
+  // what is not a duel, and a name that is more than a name
+  for (const bad of ["#duel", "#duel?m=pack:text:x&s=1&p=1&w=1", "#duel?m=sprint:en:60&s=-1&p=1&w=1", "#duel?m=sprint:en:60&s=1&p=1e3&w=1", "#duel?m=sprint:en:60&s=1&p=1", "#duel?m=sprint:en:60&s=99999999999&p=1&w=1", "#top/words:en"]) {
+    assert.equal(parseDuel(bad), null, bad);
+  }
+  assert.equal(parseDuel("#duel?m=sprint:en:60&s=1&p=1&w=1&n=%3Cb%3Ex%3C%2Fb%3E").name, null);
+  assert.equal(parseDuel("#duel?m=sprint:en:60&s=1&p=1&w=1&n=a+b").name, null);
 });
