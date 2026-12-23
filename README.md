@@ -4,15 +4,15 @@ Keysmash is a fast-paced typing game: keys, words and code fall down the screen,
 
 The reason I created the game was to practice and learn how to type faster and with higher precision on the keyboard.
 
-Test the game [https://keysmash.no](https://keysmash.no) or in [Matrix-mode](https://keysmash.no/?theme=matrix)
+Play it at [keysmash.no](https://keysmash.no). It is free, needs no account and works on a phone.
 
-## Screenshot (of the first version)
+![Words falling as keycaps, with the keyboard under the board lighting up the next key](docs/words.png)
 
-![image](https://github.com/olekenneth/keysmash/assets/544388/1484a870-4fc7-4e76-aa13-6c77677831b9)
+| The menu | Code sprint |
+| --- | --- |
+| ![The menu with the modes](docs/menu.png) | ![Typing a Rust snippet against the clock](docs/code-sprint.png) |
 
-## Video
-
-https://github.com/olekenneth/keysmash/assets/544388/e5fd0f9e-807f-4cb7-8564-3ddfcaed34b8
+The first version was written by hand and [shown on Hacker News](https://news.ycombinator.com/item?id=38879051) in January 2024. This version is rebuilt from the feedback in that thread: softer sound with a mute button, a clear sign of what to type first, words and code instead of only single letters, a punishment for mashing the keyboard, and a difficulty that keeps rising until the run ends.
 
 ## How to play
 
@@ -38,7 +38,14 @@ Fonts: [Space Grotesk](https://github.com/floriankarsten/space-grotesk) and [Jet
 
 ## Keysmash Plus
 
-The game is free and needs no account. Plus is a one-time purchase for the things that need a server: history and statistics across devices, practice built from your own weak keys, your own texts and code as game content, and a streak for the daily challenge. Login is with [Trygwe](https://login.trygwe.no) (a passkey; no password, no e-mail address) and payment is through Stripe. The server is in [`worker/`](worker/).
+The game is free and stays free. Plus is a one-time purchase (49 NOK, no subscription) for the things that need a server:
+
+- history and statistics across all your devices
+- **Weak keys**: practice built from the keys you miss and the ones that slow you down
+- **My texts**: your own words, prose or code as game content
+- a streak for the daily challenge
+
+Login is with [Trygwe](https://login.trygwe.no) (a passkey; no password and no e-mail address) and payment is through Stripe. What is stored, and the terms of the purchase: [keysmash.no/terms](https://keysmash.no/terms). The server is in [`worker/`](worker/) and has its own [README](worker/README.md).
 
 ## Development
 
@@ -67,7 +74,7 @@ In the browser the same is available as `window.keysmash` (`keysmash.help()` lis
 
 ## Contributing
 
-Contributions are welcome! If you have any ideas or improvements for Keysmash, please feel free to submit a pull request. Make sure to adhere to the coding guidelines and maintain clear commit messages.
+Contributions are welcome: open an issue or a pull request. Run `npm test` and `npm run test:browser` first, and see [AGENTS.md](AGENTS.md) for the few rules of the repository. A push to `main` is what deploys the site.
 
 ## License
 
