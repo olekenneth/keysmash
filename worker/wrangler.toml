@@ -1,0 +1,43 @@
+# Accounts and Keysmash Plus for keysmash.no: login, the purchase and what Plus stores. See README.md.
+# Build: `npm run build` (worker-build, Rust to WebAssembly). Deploy: `npx wrangler deploy`.
+# Secrets are Worker secrets (never in this file): see README.md, "Secrets".
+name = "keysmash"
+main = "crates/worker/build/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# Three prefixes of the site's own host belong to this Worker; everything else there is the static site (Pages).
+routes = [
+  { pattern = "keysmash.no/api/*", zone_name = "keysmash.no" },
+  { pattern = "keysmash.no/auth/*", zone_name = "keysmash.no" },
+  { pattern = "keysmash.no/stripe/*", zone_name = "keysmash.no" },
+]
+
+[build]
+command = "cd crates/worker && worker-build --release"
+
+# Workers Logs are off, and stay off: with them on, Cloudflare stores a line per request with its headers (the session
+# cookie among them) and what Cloudflare knows of the caller. `npx wrangler tail` shows a fault while it happens.
+[observability]
+enabled = false
+
+# Users, sessions, purchases, and the games, packs and daily results of accounts with Plus (migrations/).
+[[d1_databases]]
+binding = "DB"
+database_name = "keysmash"
+database_id = "9b7a5c68-aca3-4fb1-a191-f7dc38491638"
+migrations_dir = "migrations"
+
+[vars]
+ISSUER = "https://login.trygwe.no"
+OIDC_CLIENT_ID = "keysmash"
+# The site, and this Worker's own address: they share the host. Registered at the login provider (…/auth/callback and
+# …/auth/hendelser) and at Stripe (…/stripe/webhook).
+PUBLIC_URL = "https://keysmash.no"
+# The pages that may call with cookies, comma separated.
+ALLOWED_ORIGINS = "https://keysmash.no"
+# The switch for buying Plus. "on": for everybody. "preview": works exactly like "on" here; the pages hide it from
+# ordinary visitors. Anything else: Checkout answers 503 (those who have Plus keep it).
+PLUS = "preview"
+# The price at Stripe is found by this lookup key (scripts/stripe-setup.mjs makes it), in test and in live mode alike.
+STRIPE_PRICE_LOOKUP = "keysmash_plus_lifetime"

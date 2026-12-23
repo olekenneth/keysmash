@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/worker"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+serde_json = "1"
+
+# Small before fast: the Worker runs on the free plan (3 MB compressed), and nothing here is heavy to compute.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+# worker-build warns that it cannot read the wasm features of a stripped binary; it builds and runs all the same,
+# and the binary is a quarter smaller.
+strip = true
+panic = "abort"
+
+# The tests make one RSA key and sign with it; unoptimised big-number code takes minutes for that.
+[profile.dev.package."*"]
+opt-level = 2

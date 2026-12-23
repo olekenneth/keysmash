@@ -1,0 +1,16 @@
+{
+  "name": "keysmash-worker",
+  "private": true,
+  "type": "module",
+  "description": "Accounts and Keysmash Plus for keysmash.no: login (OpenID Connect against login.trygwe.no), the purchase (Stripe) and what Plus stores (D1)",
+  "scripts": {
+    "build": "cd crates/worker && worker-build --release",
+    "test": "cargo test --workspace",
+    "lint": "cargo clippy --workspace --all-targets",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}
