@@ -6,7 +6,7 @@
 // For programs and language models there is `window.keysmash` (see the end of this file and
 // AGENTS.md): start a mode, type, move the clock and read the screen as text, without pixels.
 
-import { createRain, step, type as rainType, release, lowest, rng, wpm, accuracy, multiplier, levelNeed, summary, START_LIVES } from "./engine.js";
+import { createRain, step, type as rainType, release, lowest, rng, wpm, accuracy, multiplier, levelNeed, summary, streakMeter, START_LIVES } from "./engine.js";
 import { createSprint, sprintType, sprintStep, sprintWpm, sprintAccuracy, sprintSummary } from "./sprint.js";
 import { keysSource, wordsSource, codeSource, weakSource, packSource, sprintWords, sprintCode, sprintPack } from "./content.js";
 import { LAYOUTS, DIGITS } from "./layouts.js";
@@ -378,27 +378,42 @@ function sound(events) {
 let shoutTimer = 0;
 let lastShout = null; // { words, tier, text }: the latest streak of flawless words that was shouted about
 
-/** "BAZINGA!" over the board, in keycaps: louder the longer the streak of flawless words is. */
+/**
+ * A streak of flawless words reached one of its lengths: a small line of praise at the very top of the board, a
+ * flare along the edges and a riff. Nothing in the middle, where the player is reading.
+ */
 function shout(e) {
   const tier = Math.min(7, e.tier);
-  const pre = t(`shout.${tier}`);
-  const word = t("shout.word");
-  lastShout = { words: e.words, tier: e.tier, text: `${pre} ${word}` };
-  $("shout-pre").textContent = pre;
-  $("shout-word").innerHTML = [...word.toUpperCase()].map((c, i) => `<i style="--i:${i}">${esc(c)}</i>`).join("");
+  const word = t(`shout.${tier}`);
+  lastShout = { words: e.words, tier: e.tier, text: word };
+  $("shout-pre").textContent = "★".repeat(Math.min(5, tier));
+  $("shout-word").textContent = word;
   $("shout-sub").textContent = t("shout.words", { n: e.words });
   const box = $("shout");
-  box.dataset.tier = String(tier);
   box.hidden = false;
   // Again from the start, also when the last one is still on the screen.
-  box.classList.remove("go");
-  void box.offsetWidth;
-  box.classList.add("go");
+  for (const el of [box, $("stage")]) {
+    el.classList.remove("go");
+    void el.offsetWidth;
+    el.classList.add("go");
+  }
   // It leaves by the clock on the wall, whether or not anything moved (reduced motion shows it standing still).
   clearTimeout(shoutTimer);
-  shoutTimer = setTimeout(() => (box.hidden = true), 1750);
+  shoutTimer = setTimeout(() => (box.hidden = true), 1900);
   if (tier >= 3) audio.record();
   else audio.bomb();
+}
+
+/** The meter of the streak of flawless words: the bars along the edges of the board, filling towards the next length. */
+function meter() {
+  const s = game.rain ?? game.sprint;
+  const on = !!s && !(game.rain && game.rain.kind === "keys");
+  const m = streakMeter(on ? s.words : 0);
+  const stage = $("stage");
+  if (stage.dataset.heat !== String(m.heat)) stage.dataset.heat = String(m.heat);
+  const fill = (on ? m.fill : 0).toFixed(3);
+  if (stage.style.getPropertyValue("--fill") !== fill) stage.style.setProperty("--fill", fill);
+  return m;
 }
 
 function handle(events) {
@@ -461,9 +476,10 @@ function hud() {
     }
   };
   const s0 = game.rain ?? game.sprint;
+  const m = meter();
   if (s0) {
     set("words", String(s0.words), true);
-    hudEls.words?.parentElement.classList.toggle("hot", s0.words >= 5);
+    hudEls.words?.parentElement.classList.toggle("hot", m.heat > 0);
   }
   if (game.rain) {
     const s = game.rain;
@@ -1261,7 +1277,7 @@ function frame(now) {
 // ---------------------------------------------------------------- for programs and language models
 
 function snapshot() {
-  const base = { screen: game.screen, phase: game.phase, mode: game.mode, variant: game.meta?.variant ?? null, seed: game.meta?.seed ?? null, test: TEST, shout: lastShout };
+  const base = { screen: game.screen, phase: game.phase, mode: game.mode, variant: game.meta?.variant ?? null, seed: game.meta?.seed ?? null, test: TEST, shout: lastShout, meter: game.rain || game.sprint ? streakMeter((game.rain ?? game.sprint).words) : null };
   if (game.screen === "play" && game.rain) {
     const s = game.rain;
     const low = lowest(s);

@@ -1083,102 +1083,101 @@ th.num {
   }
 }
 
-/* "BAZINGA!": a streak of flawless words, shouted over the board in keycaps. Bigger and wilder by its tier. */
+/* The streak of flawless words, kept at the rim of the board so that it never stands between the player and what is
+   read: a bar of light up each edge that fills towards the next length of the streak and changes colour for each
+   one passed, a flare of the edges when a length is reached, and one small line of praise at the very top. */
+#stage::before,
+#stage::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  bottom: 0;
+  width: 5px;
+  height: calc(var(--fill, 0) * 100%);
+  border-radius: 5px 5px 0 0;
+  background: linear-gradient(to top, var(--hc), color-mix(in srgb, var(--hc) 55%, #fff));
+  box-shadow: 0 0 calc(0.5rem + var(--glow, 0) * 0.375rem) var(--hc);
+  opacity: 0.9;
+  pointer-events: none;
+  transition:
+    height 0.25s cubic-bezier(0.3, 1.4, 0.5, 1),
+    background 0.3s;
+  --hc: var(--f4);
+}
+#stage::before {
+  left: 0;
+}
+#stage::after {
+  right: 0;
+}
+#stage[data-heat="1"]::before, #stage[data-heat="1"]::after { --hc: var(--f3); --glow: 1; }
+#stage[data-heat="2"]::before, #stage[data-heat="2"]::after { --hc: var(--f2); --glow: 2; }
+#stage[data-heat="3"]::before, #stage[data-heat="3"]::after { --hc: var(--f1); --glow: 3; }
+#stage[data-heat="4"]::before, #stage[data-heat="4"]::after { --hc: var(--f0); --glow: 4; }
+#stage[data-heat="5"]::before, #stage[data-heat="5"]::after { --hc: var(--f7); --glow: 5; }
+#stage:not([data-heat="0"]):not([data-heat="1"]):not([data-heat="2"]):not([data-heat="3"]):not([data-heat="4"]):not([data-heat="5"])::before,
+#stage:not([data-heat="0"]):not([data-heat="1"]):not([data-heat="2"]):not([data-heat="3"]):not([data-heat="4"]):not([data-heat="5"])::after {
+  --hc: var(--gold);
+  --glow: 7;
+}
+/* A length is reached: light runs up both edges and fades. The middle of the board is left alone. */
+#stage.go {
+  animation: flare 0.9s ease-out;
+}
+@keyframes flare {
+  0% {
+    box-shadow:
+      inset min(3.5rem, 7vw) 0 3rem -2.5rem var(--gold),
+      inset max(-3.5rem, -7vw) 0 3rem -2.5rem var(--gold);
+  }
+  100% {
+    box-shadow:
+      inset 0 0 0 0 transparent,
+      inset 0 0 0 0 transparent;
+  }
+}
 #shout {
   position: absolute;
-  inset: 12% 0 auto;
+  top: 0.125rem;
+  left: 50%;
+  translate: -50% 0;
   z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.375rem;
-  pointer-events: none;
-  text-align: center;
-  --t: 1;
-}
-#shout[data-tier="2"] { --t: 1.12; }
-#shout[data-tier="3"] { --t: 1.24; }
-#shout[data-tier="4"] { --t: 1.36; }
-#shout[data-tier="5"] { --t: 1.48; }
-#shout[data-tier="6"] { --t: 1.6; }
-#shout[data-tier="7"] { --t: 1.75; }
-#shout p {
   margin: 0;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  text-shadow: 0 2px 12px var(--bg);
-}
-#shout-pre {
-  color: var(--gold);
-  font-size: calc(1.125rem * var(--t));
-}
-#shout-sub {
-  color: var(--text);
+  padding: 0.1875rem 0.875rem;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--ink);
   font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 0 1.25rem color-mix(in srgb, var(--gold) 55%, transparent);
 }
-#shout-word {
-  font-size: min(calc(2rem * var(--t)), 6.4vw);
-  filter: drop-shadow(0 0 1.25rem color-mix(in srgb, var(--gold) 55%, transparent));
+#shout b {
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
 }
 #shout.go {
-  animation: shout 1.7s cubic-bezier(0.2, 0.9, 0.3, 1) both;
-}
-#shout.go #shout-word i {
-  animation: shout-key 0.5s cubic-bezier(0.3, 1.7, 0.5, 1) both;
-  animation-delay: calc(var(--i) * 45ms);
-}
-#shout.go #shout-pre {
-  animation: shout-pre 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both;
-}
-#shout.go #shout-sub {
-  animation: lb-rise 0.35s ease-out 0.4s both;
+  animation: shout 1.9s ease-out both;
 }
 @keyframes shout {
   0% {
     opacity: 0;
-    transform: scale(0.3) rotate(-10deg);
+    transform: translateY(-1.5rem) scale(0.8);
   }
-  12% {
+  10% {
     opacity: 1;
-    transform: scale(1.18) rotate(3deg);
+    transform: translateY(0.125rem) scale(1.06);
   }
-  20% {
-    transform: scale(0.96) rotate(-1.5deg);
-  }
-  28%,
-  78% {
+  18%,
+  80% {
     opacity: 1;
     transform: none;
   }
   100% {
     opacity: 0;
-    transform: translateY(-3rem) scale(1.25);
-  }
-}
-@keyframes shout-key {
-  0% {
-    opacity: 0;
-    transform: translateY(-2.5em) rotate(-25deg) scale(1.6);
-  }
-  60% {
-    opacity: 1;
-    transform: translateY(0.18em) rotate(4deg) scaleY(0.85);
-  }
-  100% {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes shout-pre {
-  from {
-    opacity: 0;
-    transform: scale(2.4);
-    letter-spacing: 0.6em;
-  }
-  to {
-    opacity: 1;
-    transform: none;
+    transform: translateY(-1rem);
   }
 }
 
@@ -1308,8 +1307,12 @@ th.num {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  #stage::before,
+  #stage::after {
+    transition: none;
+  }
   #shout,
-  #shout *,
+  #stage.go,
   .hud b.bump,
   .screen,
   .screen *,

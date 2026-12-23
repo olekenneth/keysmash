@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRain, step, type, release, lowest, rng, multiplier, wpm, accuracy, summary, fallSpeed, spawnInterval, START_LIVES, streakTier } from "../js/engine.js";
+import { createRain, step, type, release, lowest, rng, multiplier, wpm, accuracy, summary, fallSpeed, spawnInterval, START_LIVES, streakTier, streakMeter } from "../js/engine.js";
 import { keysSource, wordsSource, codeSource } from "../js/content.js";
 import { WORDS } from "../js/data/words.js";
 import { CODE } from "../js/data/code.js";
@@ -180,6 +180,17 @@ test("levels rise with what is cleared, and every fifth brings a wave", () => {
 
 test("words cleared in a row without a wrong key are a streak, shouted about at 5, 10, 20, ...", () => {
   assert.deepEqual([4, 5, 6, 10, 20, 30, 50, 75, 100, 149, 150, 200].map(streakTier), [0, 1, 0, 2, 3, 4, 5, 6, 7, 0, 8, 8]);
+  assert.deepEqual([0, 4, 5, 9, 10, 15, 100, 125, 150].map(streakMeter), [
+    { heat: 0, next: 5, fill: 0 },
+    { heat: 0, next: 5, fill: 0.8 },
+    { heat: 1, next: 10, fill: 0 },
+    { heat: 1, next: 10, fill: 0.8 },
+    { heat: 2, next: 20, fill: 0 },
+    { heat: 2, next: 20, fill: 0.5 },
+    { heat: 7, next: 150, fill: 0 },
+    { heat: 7, next: 150, fill: 0.5 },
+    { heat: 8, next: 200, fill: 0 },
+  ]);
   const s = game(fixed("ab"), { zen: true });
   const word = () => {
     until(s, (x) => x.drops.length > 0);

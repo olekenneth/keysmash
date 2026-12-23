@@ -41,6 +41,17 @@ export function streakTier(n) {
   if (i >= 0) return i + 1;
   return n > 100 && n % 50 === 0 ? STREAKS.length + 1 : 0;
 }
+/**
+ * Where a streak of `n` flawless words stands, for a meter: `heat` is how many of the lengths it has passed (0 before
+ * the first), `next` the length that comes next, and `fill` how far it is from the last one to that (0 to 1).
+ */
+export function streakMeter(n) {
+  const passed = STREAKS.filter((x) => x <= n);
+  const over = n >= 100 ? Math.floor((n - 100) / 50) : 0;
+  const last = n >= 100 ? 100 + over * 50 : (passed.at(-1) ?? 0);
+  const next = n >= 100 ? last + 50 : STREAKS[passed.length];
+  return { heat: passed.length + over, next, fill: (n - last) / (next - last) };
+}
 const WAVE_EVERY = 5;
 
 /**

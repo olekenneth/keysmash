@@ -151,7 +151,7 @@ await check("real key presses reach the game, with capitals and symbols", async 
   await close();
 });
 
-await check("a streak of flawless words is shouted about: BAZINGA! in the sprint and in the rain", async () => {
+await check("a streak of flawless words is praised over the board, in the sprint and in the rain", async () => {
   const { page, ks, problems, close } = await open();
   let s = await ks(() => {
     keysmash.start("sprint", { seconds: 30, words: "en" });
@@ -160,17 +160,23 @@ await check("a streak of flawless words is shouted about: BAZINGA! in the sprint
     const five = now.upcoming.split(" ").slice(0, 5).join(" ");
     return keysmash.type(five);
   });
-  assert.deepEqual([s.words, s.shout], [4, null]);
+  assert.deepEqual([s.words, s.shout, s.meter], [4, null, { heat: 0, next: 5, fill: 0.8 }]);
+  assert.equal(await page.evaluate(() => document.getElementById("stage").style.getPropertyValue("--fill")), "0.800");
   assert.equal(await page.locator("#shout").isVisible(), false);
   s = await ks(() => keysmash.type(" "));
-  assert.deepEqual([s.words, s.shout], [5, { words: 5, tier: 1, text: "Nice! Bazinga!" }]);
+  assert.deepEqual([s.words, s.shout], [5, { words: 5, tier: 1, text: "Nice!" }]);
   assert.equal(await page.locator("#shout").isVisible(), true);
-  assert.equal(await page.locator("#shout-word i").count(), 8);
-  assert.equal((await page.locator("#shout").innerText()).replace(/\s+/g, " "), "NICE! B A Z I N G A ! 5 WORDS IN A ROW");
+  assert.equal((await page.locator("#shout").innerText()).replace(/\s+/g, " "), "★ NICE! 5 words in a row");
+  // the meter along the edges: full at the fifth word, then empty again and one length hotter; never in the middle of the board
+  assert.deepEqual(s.meter, { heat: 1, next: 10, fill: 0 });
+  assert.equal(await page.locator("#stage").getAttribute("data-heat"), "1");
+  const top = await page.evaluate(() => [document.getElementById("shout").getBoundingClientRect().bottom - document.getElementById("stage").getBoundingClientRect().top, document.getElementById("sprint-text").getBoundingClientRect().top - document.getElementById("stage").getBoundingClientRect().top]);
+  assert.ok(top[0] < 40 && top[0] < top[1], `the line of praise is above the text: ${top}`);
   assert.equal(await page.locator("#hud-words").innerText(), "5");
   // a wrong key and the streak is gone; the shout goes away by itself
   s = await ks(() => keysmash.type("§"));
-  assert.deepEqual([s.words, s.maxWords], [0, 5]);
+  assert.deepEqual([s.words, s.maxWords, s.meter.heat, s.meter.fill], [0, 5, 0, 0]);
+  assert.equal(await page.locator("#stage").getAttribute("data-heat"), "0");
   await page.waitForFunction(() => document.getElementById("shout").hidden, null, { timeout: 4000 });
   s = await ks(() => keysmash.step(31000));
   assert.equal(s.result.maxWords, 5);
@@ -185,8 +191,8 @@ await check("a streak of flawless words is shouted about: BAZINGA! in the sprint
     }
     return keysmash.state();
   });
-  assert.deepEqual([s.words, s.shout], [10, { words: 10, tier: 2, text: "Double Bazinga!" }]);
-  assert.equal(await page.locator("#shout").getAttribute("data-tier"), "2");
+  assert.deepEqual([s.words, s.shout], [10, { words: 10, tier: 2, text: "Brilliant!" }]);
+  assert.equal(await page.locator("#stage").getAttribute("data-heat"), "2");
   // single keys are no words
   s = await ks(() => {
     keysmash.start("keys", { zen: true });
